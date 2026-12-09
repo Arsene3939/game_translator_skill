@@ -1,0 +1,67 @@
+﻿using System;
+using System.IO;
+using System.Threading;
+using System.Windows;
+
+namespace GameTranslator
+{
+    public static class Program
+    {
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            Native.InitDpi();
+
+            bool created;
+            using (var mutex = new Mutex(true, "Global\\GameTranslator_Singleton", out created))
+            {
+                if (!created) return;
+
+                string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+                string rootDir = Path.GetFullPath(Path.Combine(exeDir, ".."));
+                string gameId = "blue_archive";
+                string activeGameFile = Path.Combine(rootDir, "state", "active_game.txt");
+                if (File.Exists(activeGameFile))
+                {
+                    try
+                    {
+                        string saved = File.ReadAllText(activeGameFile).Trim();
+                        if (!string.IsNullOrEmpty(saved)) gameId = saved;
+                    }
+                    catch { }
+                }
+
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if ((args[i] == "--game" || args[i] == "-g") && i + 1 < args.Length)
+                        gameId = args[i + 1];
+                    else if (args[i] == "--root" && i + 1 < args.Length)
+                        rootDir = args[i + 1];
+                }
+
+                string gamesDir = Path.Combine(rootDir, "games");
+                string profilePath = Path.Combine(gamesDir, gameId, "profile.json");
+                var profile = JsonUtil.LoadFile<GameProfile>(profilePath) ?? new GameProfile { id = gameId, name = gameId };
+
+                var store = new IpcStore(rootDir, profile.id, profile.name, profile.glossary_extends);
+                store.Log(string.Format("GameTranslator started pid={0} game={1} root={2}", System.Diagnostics.Process.GetCurrentProcess().Id, profile.id, rootDir));
+
+                var ocr = new OcrEngineService(profile.source_lang);
+                store.Log("OCR initialized lang=" + ocr.ActiveLanguage);
+
+                var watcher = new WatcherService(profile, ocr, store);
+
+                var gateway = new AgentGateway(store);
+                gateway.Start();
+
+                var app = new Application();
+                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                var win = new MainWindow(store, ocr, watcher, gamesDir);
+                app.MainWindow = win;
+                watcher.Start();
+                app.Run(win);
+                gateway.Dispose();
+            }
+        }
+    }
+}

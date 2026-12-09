@@ -1,0 +1,17 @@
+{
+  "id": "wuthering_waves",
+  "name": "鳴潮｜主線劇情 (Wuthering Waves Main Story，待校準)",
+  "process_names": ["Client-Win64-Shipping"],
+  "window_title_contains": ["鳴潮"],
+  "source_lang": "ja",
+  "target_lang": "zh-Hant-TW",
+  "poll_ms": 150,
+  "settle_ms": 300,
+  "ocr_target_height": 380,
+  "detector": "generic",
+  "rois": {
+    "speaker": { "x": 0.35, "y": 0.78, "w": 0.30, "h": 0.05 },
+    "dialogue": { "x": 0.16, "y": 0.83, "w": 0.68, "h": 0.13 },
+    "choices_search": { "x": 0.65, "y": 0.30, "w": 0.30, "h": 0.45 }
+  }
+}

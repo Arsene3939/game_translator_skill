@@ -1,0 +1,32 @@
+# === Per-user runtime state, personal logs, screenshots & IPC ===
+# All subdirectories under state/ are created automatically on first launch.
+state/
+
+# === Compiled binaries (auto-built by build.ps1 / install.ps1 via built-in csc.exe) ===
+bin/
+
+# === Personal / dev calibration screenshots (large PNGs & may contain account UIDs) ===
+samples_ww/
+tools/ss_samples/
+
+# === Local secrets & machine-specific overrides ===
+.env
+.env.*
+config/*.local.json
+
+# === Temp files, logs, Python caches & OS noise ===
+*.log
+*.tmp
+*.tmp.*
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Editor / IDE local settings ===
+.vscode/
+.idea/
+
+# === Accidental scratch folder (safe to delete locally) ===
+Agentgame_translator_skill/

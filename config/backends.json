@@ -1,0 +1,41 @@
+{
+  "default_backend": "subagent_lite",
+  "backends": [
+    {
+      "id": "subagent_lite",
+      "label": "Agent · 輕量 (flash_lite / haiku)",
+      "mode": "subagent",
+      "tier": "flash_lite"
+    },
+    {
+      "id": "subagent_std",
+      "label": "Agent · 標準 (flash / sonnet)",
+      "mode": "subagent",
+      "tier": "flash"
+    },
+    {
+      "id": "subagent_pro",
+      "label": "Agent · 高階 (pro / opus)",
+      "mode": "subagent",
+      "tier": "pro"
+    },
+    {
+      "id": "local_strata",
+      "label": "本地 Strata (127.0.0.1:8080)",
+      "mode": "openai_http",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "model": "auto",
+      "api_key_env": "",
+      "api_key": ""
+    },
+    {
+      "id": "local_ollama",
+      "label": "本地 Ollama (127.0.0.1:11434)",
+      "mode": "openai_http",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "auto",
+      "api_key_env": "",
+      "api_key": ""
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# gt — translator-subagent front-end. Usage:
+#   gt start          reset counter + wait for first event
+#   gt                wait for next event
+#   gt <<'E'          submit reply for the shown event, then wait
+#   說話者|譯文
+#   E
+# Talks to GameTranslator.exe's resident loopback endpoint (AgentGateway); falls back to
+# gt_agent.ps1 (same protocol and state files) when the endpoint is unreachable.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -z "$GT_DIR" ] && [ -f ~/.gt_test_dir ] && GT_DIR=$(cat ~/.gt_test_dir)
+DIR="${GT_DIR:-$SCRIPT_DIR}"
+WAIT="${GT_WAIT:-100}"
+mode=next
+reply=""
+if [ "$1" = start ]; then mode=start; shift; fi
+[ "$1" = wait ] && shift
+[ $# -gt 0 ] && reply="$*"
+if [ -z "$reply" ] && IFS= read -r -t 0.3 first; then
+  rest=$(cat)
+  reply="$first${rest:+$'\n'$rest}"
+fi
+
+port=$(cat "$DIR/state/ipc/gateway_port.txt" 2>/dev/null)
+if [ -n "$port" ] && [ -z "$GT_NO_GATEWAY" ]; then
+  out=$(printf '%s' "$reply" | curl -s -f --noproxy '*' --connect-timeout 0.5 --max-time $((WAIT + 20)) \
+    -H 'Content-Type: text/plain; charset=utf-8' --data-binary @- \
+    "http://127.0.0.1:$port/gt?mode=$mode&wait=$WAIT")
+  if [ $? -eq 0 ] && [ -n "$out" ]; then
+    printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+
+args=(-Mode "$mode" -WaitSec "$WAIT")
+if [ -n "$reply" ]; then
+  printf '%s' "$reply" > "$DIR/state/ipc/agent_reply.txt"
+  args+=(-ReplyFile "$DIR/state/ipc/agent_reply.txt")
+fi
+exec powershell -NoProfile -ExecutionPolicy Bypass -File "$DIR/gt_agent.ps1" "${args[@]}" </dev/null

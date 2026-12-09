@@ -1,0 +1,592 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading;
+
+namespace GameTranslator
+{
+    public class SceneVisualState
+    {
+        public bool WindowAvailable;
+        public IntPtr GameHwnd;
+        public Rectangle ClientRect;
+        public bool HasDialogue;
+        public bool HasChoices;
+        public bool WgcActive;
+        public List<Rectangle> ChoiceRects;
+
+        public SceneVisualState()
+        {
+            ChoiceRects = new List<Rectangle>();
+        }
+    }
+
+    public class WatcherService
+    {
+        private GameProfile _profile;
+        private IGameDetector _detector;
+        private readonly OcrEngineService _ocr;
+        private readonly IpcStore _store;
+        private readonly WindowCaptureService _wgc;
+
+        private Thread _thread;
+        private volatile bool _running;
+        private volatile bool _paused;
+        private volatile bool _holdCapture;
+        private volatile bool _forceRescan;
+
+        private string _lastDlgSig = "";
+        private string _pendingDlgSig = "";
+        private long _pendingDlgSinceMs;
+        private string _lastEmittedDlgKey = "";
+        private string _lastEmittedDlgSig = "";
+
+        private string _lastChoiceSig = "";
+        private string _pendingChoiceSig = "";
+        private long _pendingChoiceSinceMs;
+        private string _lastEmittedChoiceKey = "";
+        private string _choiceCandidateKey = "";
+        private int _choiceCandidateTries;
+        private int _noChoiceFrames;
+        private int _noDlgFrames;
+        private bool _dialogueVisible;
+        private List<Rectangle> _lastChoiceRects = new List<Rectangle>();
+        private List<Rectangle> _lastEmittedChoiceRects = new List<Rectangle>();
+
+        public event Action<string> StatusChanged;
+        public event Action<OcrEvent, bool> EventEmitted;
+        public event Action ChoicesCleared;
+        public event Action<SceneVisualState> SceneUpdated;
+        public event Action<bool> DialoguePendingChanged;
+
+        public bool IsPaused { get { return _paused; } }
+        public bool IsHoldingCapture { get { return _holdCapture; } }
+        public GameProfile Profile { get { return _profile; } }
+
+        public WatcherService(GameProfile profile, OcrEngineService ocr, IpcStore store)
+        {
+            _profile = profile;
+            _ocr = ocr;
+            _store = store;
+            _wgc = new WindowCaptureService(delegate(string m) { _store.Log(m); });
+            _detector = DetectorFactory.Create(profile.detector);
+        }
+
+        public void Start()
+        {
+            if (_running) return;
+            _running = true;
+            _thread = new Thread(Loop);
+            _thread.IsBackground = true;
+            _thread.Name = "GameWatcher";
+            _thread.Start();
+        }
+
+        public void Stop()
+        {
+            _running = false;
+            try { if (_thread != null) _thread.Join(1000); } catch { }
+        }
+
+        public void SetPaused(bool paused)
+        {
+            _paused = paused;
+            if (!_holdCapture) UpdateStatus(paused ? "paused" : "monitoring");
+        }
+
+        public void SetHoldCapture(bool hold, bool resetDedupe = false)
+        {
+            _holdCapture = hold;
+            if (hold)
+            {
+                _pendingDlgSig = "";
+                _pendingChoiceSig = "";
+                UpdateStatus("selecting_log");
+            }
+            else if (resetDedupe)
+            {
+                _lastDlgSig = "";
+                _pendingDlgSig = "";
+                _lastEmittedDlgKey = "";
+                _lastEmittedDlgSig = "";
+                _lastChoiceSig = "";
+                _pendingChoiceSig = "";
+                _lastEmittedChoiceKey = "";
+                _lastEmittedChoiceRects = new List<Rectangle>();
+            }
+        }
+
+        public void RequestForceRescan()
+        {
+            _lastDlgSig = "";
+            _pendingDlgSig = "";
+            _lastEmittedDlgKey = "";
+            _lastEmittedDlgSig = "";
+            _lastChoiceSig = "";
+            _pendingChoiceSig = "";
+            _lastEmittedChoiceKey = "";
+            _lastEmittedChoiceRects = new List<Rectangle>();
+            _forceRescan = true;
+        }
+
+        public void UpdateProfile(GameProfile profile)
+        {
+            _profile = profile;
+            _detector = DetectorFactory.Create(profile.detector);
+            _ocr.Initialize(profile.source_lang);
+            _store.SetGame(profile.id, profile.name, profile.glossary_extends);
+            RequestForceRescan();
+        }
+
+        private void UpdateStatus(string s)
+        {
+            _store.SetStatus(s);
+            var h = StatusChanged;
+            if (h != null) h(s);
+        }
+
+        private void EmitSceneState(SceneVisualState state)
+        {
+            var h = SceneUpdated;
+            if (h != null) h(state);
+        }
+
+        private void Loop()
+        {
+            var sw = Stopwatch.StartNew();
+            string lastStatus = "";
+
+            while (_running)
+            {
+                try
+                {
+                    _store.PollOutbox();
+
+                    if (_holdCapture)
+                    {
+                        _wgc.Reset();
+                        if (lastStatus != "selecting_log") { lastStatus = "selecting_log"; UpdateStatus("selecting_log"); }
+                        EmitSceneState(new SceneVisualState { WindowAvailable = false });
+                        Thread.Sleep(150);
+                        continue;
+                    }
+
+                    var target = Native.FindTargetWindow(_profile.process_names, _profile.window_title_contains);
+                    if (target == null || target.IsMinimized || target.ClientRect.Width < 200 || target.ClientRect.Height < 150)
+                    {
+                        _wgc.Reset();
+                        if (lastStatus != "waiting_window") { lastStatus = "waiting_window"; UpdateStatus("waiting_window"); }
+                        EmitSceneState(new SceneVisualState { WindowAvailable = false });
+                        Thread.Sleep(400);
+                        continue;
+                    }
+
+                    string desiredStatus = _paused ? "paused" : "monitoring";
+                    if (lastStatus != desiredStatus) { lastStatus = desiredStatus; UpdateStatus(desiredStatus); }
+
+                    Bitmap frame = _wgc.CaptureClient(target.Hwnd, target.ClientRect);
+                    bool usedWgc = (frame != null);
+                    if (!usedWgc) frame = Native.CaptureRect(target.ClientRect);
+                    using (frame)
+                    {
+                        if (frame != null)
+                        {
+                            long nowMs = sw.ElapsedMilliseconds;
+                            bool forced = _forceRescan;
+                            _forceRescan = false;
+
+                            var snap = _detector.Analyze(frame, _profile);
+                            ProcessDialogue(frame, snap, nowMs, forced);
+                            ProcessChoices(frame, snap, nowMs, forced);
+
+                            if (snap.HasDialogue) { _noDlgFrames = 0; _dialogueVisible = true; }
+                            else { _noDlgFrames++; if (_noDlgFrames >= 3) _dialogueVisible = false; }
+
+                            if (snap.HasChoices && snap.ChoiceRects.Count > 0)
+                            {
+                                if (_lastChoiceRects.Count == 0 || !SameChoiceLayout(_lastChoiceRects, snap.ChoiceRects, frame.Height))
+                                    _lastChoiceRects = new List<Rectangle>(snap.ChoiceRects);
+                            }
+                            else if (_noChoiceFrames >= 3)
+                                _lastChoiceRects = new List<Rectangle>();
+
+                            EmitSceneState(new SceneVisualState
+                            {
+                                WindowAvailable = true,
+                                GameHwnd = target.Hwnd,
+                                ClientRect = target.ClientRect,
+                                HasDialogue = _dialogueVisible,
+                                HasChoices = _lastChoiceRects.Count > 0,
+                                WgcActive = usedWgc,
+                                ChoiceRects = new List<Rectangle>(_lastChoiceRects)
+                            });
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _store.Log("Watcher loop error: " + ex.Message);
+                    Thread.Sleep(400);
+                }
+
+                Thread.Sleep(Math.Max(80, _profile.poll_ms));
+            }
+            _wgc.Dispose();
+        }
+
+        private void ProcessDialogue(Bitmap frame, DetectionSnapshot snap, long nowMs, bool forced)
+        {
+            if (!snap.HasDialogue)
+            {
+                _pendingDlgSig = "";
+                return;
+            }
+
+            if (forced)
+            {
+                RunDialogueOcr(frame, snap, true);
+                return;
+            }
+
+            if (snap.DialogueSignature != _lastDlgSig)
+            {
+                if (snap.DialogueSignature != _pendingDlgSig)
+                {
+                    // Notify overlay immediately when dialogue body signature shifts noticeably so stale translation hides fast
+                    if (!string.IsNullOrEmpty(_lastDlgSig) && BodySignatureChangedSignificantly(_lastDlgSig, snap.DialogueSignature))
+                    {
+                        var ph = DialoguePendingChanged;
+                        if (ph != null) ph(true);
+                    }
+                    _pendingDlgSig = snap.DialogueSignature;
+                    _pendingDlgSinceMs = nowMs;
+                }
+                else if (nowMs - _pendingDlgSinceMs >= _profile.settle_ms)
+                {
+                    RunDialogueOcr(frame, snap, false);
+                }
+            }
+        }
+
+        private static bool BodySignatureChangedSignificantly(string prevSig, string curSig, double threshold = 0.08)
+        {
+            if (string.IsNullOrEmpty(prevSig) || string.IsNullOrEmpty(curSig)) return true;
+            // Compare layout prefix if present ("layout:spkSig|dlgSig")
+            int c1 = prevSig.IndexOf(':');
+            int c2 = curSig.IndexOf(':');
+            if ((c1 >= 0) != (c2 >= 0)) return true;
+            if (c1 >= 0 && prevSig.Substring(0, c1) != curSig.Substring(0, c2)) return true;
+            // Signature format is "[layout:]spkSig|dlgSig"; compare only dlgSig so speaker-only flicker doesn't hide overlay
+            int p1 = prevSig.IndexOf('|');
+            int p2 = curSig.IndexOf('|');
+            if (p1 < 0 || p2 < 0) return true;
+            string a = prevSig.Substring(p1 + 1);
+            string b = curSig.Substring(p2 + 1);
+            if (a.Length != b.Length || a.Length == 0) return true;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) diff++;
+            return ((double)diff / a.Length) >= threshold;
+        }
+
+        private void RunDialogueOcr(Bitmap frame, DetectionSnapshot snap, bool forced)
+        {
+            _lastDlgSig = snap.DialogueSignature;
+            _pendingDlgSig = "";
+
+            var client = new Rectangle(0, 0, frame.Width, frame.Height);
+            // Detectors may override the ROIs per frame (games with several dialogue layouts)
+            Rectangle spkRect = !snap.SpeakerRoi.IsEmpty ? Rectangle.Intersect(snap.SpeakerRoi, client) : _profile.rois.speaker.ToPixels(client);
+            Rectangle dlgRect = !snap.DialogueRoi.IsEmpty ? Rectangle.Intersect(snap.DialogueRoi, client) : _profile.rois.dialogue.ToPixels(client);
+
+            string speaker = "";
+            string body = "";
+
+            if (snap.SpeakerText != null)
+            {
+                speaker = snap.SpeakerText;
+            }
+            else if (spkRect.Width > 0 && spkRect.Height > 0)
+            {
+                using (var spkBmp = frame.Clone(spkRect, frame.PixelFormat))
+                {
+                    speaker = _ocr.RecognizeText(spkBmp, Math.Max(140, _profile.ocr_target_height / 2), " ");
+                }
+            }
+            using (var dlgBmp = frame.Clone(dlgRect, frame.PixelFormat))
+            {
+                body = _ocr.RecognizeText(dlgBmp, _profile.ocr_target_height, "\n");
+            }
+
+            // Strip trailing UI prompt artifacts like "Space" if accidentally inside ROI
+            body = StripUiArtifacts(body);
+            speaker = StripUiArtifacts(speaker);
+
+            if (string.IsNullOrWhiteSpace(body)) return;
+
+            // Deduplicate on dialogue body so speaker-area scanline/cursor jitter never logs the same line twice.
+            // Also guard against tiny background/film-grain jitter re-OCRing the same line with ellipsis/dakuten noise.
+            string key = NormalizeKey(body);
+            bool sameAsLast = (key == _lastEmittedDlgKey)
+                || (!string.IsNullOrEmpty(_lastEmittedDlgKey)
+                    && !BodySignatureChangedSignificantly(_lastEmittedDlgSig, snap.DialogueSignature, 0.02)
+                    && NormalizeOcrJitterKey(body) == NormalizeOcrJitterKey(_lastEmittedDlgKey));
+            if (!forced && sameAsLast)
+            {
+                var ph = DialoguePendingChanged;
+                if (ph != null) ph(false);
+                return;
+            }
+            _lastEmittedDlgKey = key;
+            _lastEmittedDlgSig = snap.DialogueSignature;
+
+            bool skipTrans = _paused && !forced;
+            var ev = _store.EmitEvent("dialogue", speaker, body, null, null, null, "", skipTrans);
+            var h = EventEmitted;
+            if (h != null) h(ev, skipTrans);
+        }
+
+        private void ProcessChoices(Bitmap frame, DetectionSnapshot snap, long nowMs, bool forced)
+        {
+            if (!snap.HasChoices || snap.ChoiceRects.Count == 0)
+            {
+                _pendingChoiceSig = "";
+                _choiceCandidateKey = "";
+                _choiceCandidateTries = 0;
+                _noChoiceFrames++;
+                if (_noChoiceFrames == 3 && !string.IsNullOrEmpty(_lastEmittedChoiceKey))
+                {
+                    _lastChoiceSig = "";
+                    _lastEmittedChoiceKey = "";
+                    _lastEmittedChoiceRects = new List<Rectangle>();
+                    _store.ClearCurrentChoices();
+                    var ch = ChoicesCleared;
+                    if (ch != null) ch();
+                }
+                return;
+            }
+
+            _noChoiceFrames = 0;
+
+            if (forced)
+            {
+                RunChoicesOcr(frame, snap, true, nowMs);
+                return;
+            }
+
+            if (snap.ChoicesSignature != _lastChoiceSig)
+            {
+                if (snap.ChoicesSignature != _pendingChoiceSig)
+                {
+                    _pendingChoiceSig = snap.ChoicesSignature;
+                    _pendingChoiceSinceMs = nowMs;
+                }
+                else if (nowMs - _pendingChoiceSinceMs >= Math.Max(160, _profile.settle_ms - 60))
+                {
+                    RunChoicesOcr(frame, snap, false, nowMs);
+                }
+            }
+        }
+
+        private void RunChoicesOcr(Bitmap frame, DetectionSnapshot snap, bool forced, long nowMs)
+        {
+            _lastChoiceSig = snap.ChoicesSignature;
+            _pendingChoiceSig = "";
+
+            // Same buttons still on screen as the last emitted set: never re-emit. Our own bilingual overlay draws
+            // translations next to the buttons (and is capturable), which changes the OCR text/signature and used to
+            // loop: emit -> overlay text appears -> OCR differs -> emit again -> overlay cleared -> OCR differs...
+            if (!forced && _lastEmittedChoiceRects.Count > 0 && SameChoiceLayout(_lastEmittedChoiceRects, snap.ChoiceRects, frame.Height))
+                return;
+
+            var choices = new List<string>();
+            var rejected = new List<string>();
+            foreach (var r in snap.ChoiceRects)
+            {
+                Rectangle safe = Rectangle.Intersect(r, new Rectangle(0, 0, frame.Width, frame.Height));
+                if (safe.Width < 20 || safe.Height < 10) continue;
+                using (var cb = frame.Clone(safe, frame.PixelFormat))
+                {
+                    string txt = CleanChoiceText(StripUiArtifacts(_ocr.RecognizeText(cb, 160, " ")));
+                    if (string.IsNullOrWhiteSpace(txt)) continue;
+                    if (LooksLikeChoiceText(txt)) choices.Add(txt);
+                    else rejected.Add(txt);
+                }
+            }
+
+            if (choices.Count == 0)
+            {
+                if (rejected.Count > 0)
+                {
+                    string rk = NormalizeKey(string.Join("||", rejected.ToArray()));
+                    if (rk != _choiceCandidateKey)
+                    {
+                        _choiceCandidateKey = rk;
+                        _store.Log("Choices rejected (not text-like): " + string.Join(" / ", rejected.ToArray()));
+                        SaveChoiceDebugFrame(frame, snap, "rejected");
+                    }
+                }
+                return;
+            }
+
+            string key = NormalizeKey(string.Join("||", choices.ToArray()));
+            if (!forced && key == _lastEmittedChoiceKey) return;
+
+            // Choice buttons slide/fade in: OCR of a half-drawn frame gives garbage that changes every pass.
+            // Only emit once two consecutive OCR passes agree (or after 3 tries, so jittery OCR still gets through).
+            if (!forced && key != _choiceCandidateKey && _choiceCandidateTries < 2)
+            {
+                _choiceCandidateKey = key;
+                _choiceCandidateTries++;
+                _lastChoiceSig = "";
+                _pendingChoiceSig = snap.ChoicesSignature;
+                _pendingChoiceSinceMs = nowMs;
+                return;
+            }
+            _choiceCandidateKey = key;
+            _choiceCandidateTries = 0;
+            _lastEmittedChoiceKey = key;
+            _lastEmittedChoiceRects = new List<Rectangle>(snap.ChoiceRects);
+            SaveChoiceDebugFrame(frame, snap, "emitted");
+
+            bool skipTrans = _paused && !forced;
+            var ev = _store.EmitEvent("choices", "選択肢", string.Join("\n", choices.ToArray()), choices, null, null, "", skipTrans);
+            var h = EventEmitted;
+            if (h != null) h(ev, skipTrans);
+        }
+
+        private static bool SameChoiceLayout(List<Rectangle> a, List<Rectangle> b, int frameH)
+        {
+            if (a.Count != b.Count) return false;
+            int tol = Math.Max(6, frameH / 80);
+            for (int k = 0; k < a.Count; k++)
+            {
+                if (Math.Abs(a[k].Top - b[k].Top) > tol || Math.Abs(a[k].Bottom - b[k].Bottom) > tol) return false;
+                if (Math.Abs(a[k].Left - b[k].Left) > tol * 2 || Math.Abs(a[k].Right - b[k].Right) > tol * 2) return false;
+            }
+            return true;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex TrailingDigitsRx =
+            new System.Text.RegularExpressions.Regex(@"(\s+[0-9０-９]{1,2})+\s*$");
+
+        // Choice number badge ("2 \"ここから…") read in front of the text
+        private static readonly System.Text.RegularExpressions.Regex LeadingBadgeRx =
+            new System.Text.RegularExpressions.Regex(@"^[0-9０-９]\s+");
+
+        // Drop stray trailing digit tokens (" 0") that come from icons/counters at the bar edge
+        private static string CleanChoiceText(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            s = TrailingDigitsRx.Replace(s.Trim(), "").Trim();
+            return LeadingBadgeRx.Replace(s, "").Trim();
+        }
+
+        // Real choices are sentences: at least 2 Japanese chars, and mostly Japanese among letters/digits
+        private static bool LooksLikeChoiceText(string s)
+        {
+            int jp = 0, total = 0;
+            foreach (char c in s)
+            {
+                if (!char.IsLetterOrDigit(c)) continue; // punctuation (……、？) is neutral
+                total++;
+                if ((c >= '぀' && c <= 'ヿ') || (c >= '一' && c <= '鿿') || (c >= '㐀' && c <= '䶿')) jp++;
+            }
+            return jp >= 2 && total > 0 && (double)jp / total >= 0.6;
+        }
+
+        // Keep a small rolling set of downscaled frames for diagnosing choice false positives
+        private void SaveChoiceDebugFrame(Bitmap frame, DetectionSnapshot snap, string tag)
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(_store.StateDir, "debug");
+                System.IO.Directory.CreateDirectory(dir);
+                int w = Math.Min(1280, frame.Width);
+                int h = (int)Math.Round(frame.Height * (double)w / frame.Width);
+                double k = (double)w / frame.Width;
+                var small = new Bitmap(w, h);
+                using (var g = Graphics.FromImage(small))
+                using (var pen = new Pen(tag == "emitted" ? Color.Lime : Color.Red, 2))
+                {
+                    g.DrawImage(frame, 0, 0, w, h);
+                    foreach (var r in snap.ChoiceRects)
+                        g.DrawRectangle(pen, (int)(r.X * k), (int)(r.Y * k), (int)(r.Width * k), (int)(r.Height * k));
+                }
+                string path = System.IO.Path.Combine(dir, string.Format("choices_{0:yyyyMMdd_HHmmss_fff}_{1}.png", DateTime.Now, tag));
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        using (small) small.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                        var files = System.IO.Directory.GetFiles(dir, "choices_*.png");
+                        if (files.Length > 30)
+                        {
+                            Array.Sort(files, StringComparer.Ordinal);
+                            for (int i = 0; i < files.Length - 30; i++) System.IO.File.Delete(files[i]);
+                        }
+                    }
+                    catch { }
+                });
+            }
+            catch { }
+        }
+
+        private static string StripUiArtifacts(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var lines = s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var kept = new List<string>();
+            foreach (var raw in lines)
+            {
+                string t = raw.Trim();
+                if (t.Equals("Space", StringComparison.OrdinalIgnoreCase)) continue;
+                if (t.Equals("AUTO", StringComparison.OrdinalIgnoreCase)) continue;
+                if (t.Equals("MENU", StringComparison.OrdinalIgnoreCase)) continue;
+                kept.Add(t);
+            }
+            return string.Join("\n", kept.ToArray()).Trim();
+        }
+
+        private static string NormalizeKey(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char c in s)
+            {
+                if (!char.IsWhiteSpace(c)) sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        // Collapses common Windows JP OCR jitter (ellipsis/dot run length, dakuten/handakuten drops, full/half punctuation).
+        // Used only when the dialogue visual signature barely changed (<2% cells), so distinct lines are never swallowed.
+        private static string NormalizeOcrJitterKey(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string decomp = s.Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new System.Text.StringBuilder(decomp.Length);
+            bool lastDot = false;
+            foreach (char ch in decomp)
+            {
+                if (char.IsWhiteSpace(ch)) continue;
+                if (ch == '\u3099' || ch == '\u309A') continue; // combining dakuten / handakuten
+                char c = ch;
+                if (c == '（') c = '(';
+                else if (c == '）') c = ')';
+                else if (c == '！') c = '!';
+                else if (c == '？') c = '?';
+                else if (c == '～' || c == '〜') c = '~';
+                if (c == '・' || c == '･' || c == '…' || c == '‥' || c == '.')
+                {
+                    if (!lastDot) { sb.Append('…'); lastDot = true; }
+                    continue;
+                }
+                lastDot = false;
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+    }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "blue_archive",
+  "name": "ブルーアーカイブ (Blue Archive JP)",
+  "process_names": ["BlueArchive"],
+  "window_title_contains": ["ブルーアーカイブ"],
+  "source_lang": "ja",
+  "target_lang": "zh-Hant-TW",
+  "poll_ms": 150,
+  "settle_ms": 260,
+  "ocr_target_height": 380,
+  "detector": "blue_archive",
+  "rois": {
+    "speaker": { "x": 0.085, "y": 0.695, "w": 0.50, "h": 0.082 },
+    "dialogue": { "x": 0.085, "y": 0.785, "w": 0.825, "h": 0.175 },
+    "choices_search": { "x": 0.16, "y": 0.22, "w": 0.68, "h": 0.50 }
+  },
+  "blue_archive": {
+    "divider_y": 0.7825,
+    "divider_x_start": 0.12,
+    "divider_x_end": 0.88,
+    "divider_search_half_ratio": 0.012,
+    "divider_min_jump": 28.0,
+    "divider_min_coverage": 0.55,
+    "bottom_max_avg_luma": 125.0,
+    "min_white_text_ratio": 0.0008,
+    "choice_min_luma": 205,
+    "choice_max_saturation": 35,
+    "choice_min_row_coverage": 0.65,
+    "choice_min_row_coverage_weak": 0.30,
+    "choice_min_height_ratio": 0.028,
+    "choice_max_height_ratio": 0.095,
+    "choice_min_width_ratio": 0.30,
+    "choice_max_center_offset_ratio": 0.12
+  }
+}
