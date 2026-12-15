@@ -8,7 +8,7 @@
 - `CopyFromScreen` 抓螢幕畫素，模擬器須保持在主螢幕最上層。
 
 ## 支援範圍與特有注意（踩坑備忘）
-- 支援主線劇情 5 種版面（`box` / `thought` 深色心聲雲朵框 / `cinema` / `cg` / `center`）與 2 種選項（`center` / `right`）；**不支援**「学園」活動（另一套 UI，右上 E/Tab/C/Esc/R 圓鈕）及疊在場景圖上的地點字卡。
+- 支援主線劇情 5 種版面（`box` / `thought` 深色心聲雲朵框 / `cinema` / `cg` / `center`）與 2 種選項（`center` / `right`）；
 - 右上工具列 Z/Tab/Ctrl 可被 Q 收合，劇情閘門只能依賴 Q、X 兩顆圓鈕。
 - `box` 名牌右側緊鄰青色裝飾與動態背景，`box_speaker` ROI 必須嚴格內縮於白牌內，避免角色呼吸造成重複 OCR。
 - 少數跳過打字的句子不會出現定位針，靠 `nopin_settle_ms` 備援；多選項尚未大量實機驗證。
