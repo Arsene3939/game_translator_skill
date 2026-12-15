@@ -43,7 +43,7 @@
     "bottom_max_avg_luma": 118,
     "text_min_luma": 185,
     "text_max_sat": 52,
-    "text_edge_dark_max": 125,
+    "text_edge_dark_max": 142,
     "text_min_cov": 0.008,
     "text_min_cov_with_spk": 0.004,
     "text_max_cov": 0.22,
@@ -77,6 +77,6 @@
     "choice_crop_x1": 0.945,
     "choice_dark_max": 138,
     "choice_max_count": 5,
-    "sig_jitter_tol": 0.035
+    "sig_jitter_tol": 0.055
   }
 }

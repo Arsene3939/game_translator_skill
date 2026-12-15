@@ -77,6 +77,6 @@
     "choice_dark_max": 105,
     "choice_max_half": 0.045,
     "choice_max_count": 5,
-    "sig_jitter_tol": 0.035
+    "sig_jitter_tol": 0.055
   }
 }
