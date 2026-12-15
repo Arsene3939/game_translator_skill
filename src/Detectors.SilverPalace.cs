@@ -34,13 +34,13 @@ namespace GameTranslator
             // 2) Bottom inline dialogue / overworld / investigation / boss CG subtitle
             DetectBottomSubtitle(buf, stride, W, H, p, snap, edits);
 
-            // 3) Dark-backdrop tutorial / explanation modal (y ~0.70..0.87)
-            if (!snap.HasDialogue && p.Cfg("tutorial_enabled", 1) >= 0.5)
-                DetectDarkTutorial(buf, stride, W, H, p, snap, edits);
-
-            // 4) Right-side choice pills (when dialogue is active)
-            if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 1) < 0.5)
+            // 3) Right-side choice pills (both with and without bottom dialogue)
+            if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 0) < 0.5)
                 DetectChoices(buf, stride, W, H, p, snap, edits);
+
+            // 4) Dark-backdrop tutorial / explanation modal (only when no dialogue or choices are active)
+            if (!snap.HasDialogue && !snap.HasChoices && p.Cfg("tutorial_enabled", 1) >= 0.5)
+                DetectDarkTutorial(buf, stride, W, H, p, snap, edits);
 
             // 5) Top-left exploration quest objective tracker (when no dialogue or choice is active)
             if (!snap.HasDialogue && !snap.HasChoices && p.Cfg("quest_enabled", 1) >= 0.5)
@@ -317,10 +317,10 @@ namespace GameTranslator
         {
             int y0 = (int)(H * p.Cfg("choice_y0", 0.38));
             int y1 = (int)(H * p.Cfg("choice_y1", 0.78));
-            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.64));
-            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.71));
-            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.70));
-            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.94));
+            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.637));
+            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.658));
+            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.640));
+            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.840));
             int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.96));
             int darkMax = (int)p.Cfg("choice_dark_max", 80);
 
@@ -335,14 +335,18 @@ namespace GameTranslator
                 int dark = 0, tot = 0;
                 for (int x = bgX0; x < bgX1; x += bgStep)
                 {
+                    int l = FastBitmapUtil.Luma(buf, stride, x, y);
+                    int s = FastBitmapUtil.Sat(buf, stride, x, y);
+                    if (l >= 185 && s <= 55) continue;
                     tot++;
-                    if (FastBitmapUtil.Luma(buf, stride, x, y) <= darkMax) dark++;
+                    if (l <= darkMax) dark++;
                 }
-                if (tot > 0 && (double)dark / tot >= 0.62) isPillRow[r] = true;
+                if (tot >= 10 && (double)dark / tot >= 0.62) isPillRow[r] = true;
             }
 
             var iconRow = new bool[nRows];
             var iconRight = new int[nRows];
+            int minIconW = Math.Max(3, (int)(W * 0.0018));
             for (int r = 0; r < nRows; r++)
             {
                 if (!isPillRow[r]) continue;
@@ -350,13 +354,13 @@ namespace GameTranslator
                 int wCnt = 0, maxX = iconX0;
                 for (int x = iconX0; x < iconX1; x++)
                 {
-                    if (FastBitmapUtil.Luma(buf, stride, x, y) >= 195 && FastBitmapUtil.Sat(buf, stride, x, y) <= 45)
+                    if (FastBitmapUtil.Luma(buf, stride, x, y) >= 165 && FastBitmapUtil.Sat(buf, stride, x, y) <= 55)
                     {
                         wCnt++;
                         if (x > maxX) maxX = x;
                     }
                 }
-                if (wCnt >= Math.Max(4, (iconX1 - iconX0) / 14))
+                if (wCnt >= minIconW)
                 {
                     iconRow[r] = true;
                     iconRight[r] = maxX;
@@ -365,7 +369,7 @@ namespace GameTranslator
 
             var rects = new List<Rectangle>();
             var sigParts = new List<string>();
-            int minIconH = Math.Max(6, (int)(H * 0.015));
+            int minIconH = Math.Max(6, (int)(H * 0.011));
             int maxIconH = Math.Max(minIconH + 8, (int)(H * 0.045));
             int rad = Math.Max(2, (int)Math.Round(H / 260.0));
             int i = 0;
@@ -376,19 +380,14 @@ namespace GameTranslator
                 while (i < nRows)
                 {
                     if (iconRow[i]) { gap = 0; e = i; if (iconRight[i] > maxR) maxR = iconRight[i]; }
-                    else { gap++; if (gap > Math.Max(2, H / 200)) break; }
+                    else { gap++; if (gap > Math.Max(3, H / 160)) break; }
                     i++;
                 }
                 int ih = e - s + 1;
                 if (ih < minIconH || ih > maxIconH) continue;
 
-                int topR = s, botR = e;
-                while (topR > 0 && isPillRow[topR - 1] && (s - topR) < (int)(H * 0.06)) topR--;
-                while (botR < nRows - 1 && isPillRow[botR + 1] && (botR - e) < (int)(H * 0.06)) botR++;
-                if (botR - topR > (int)(H * 0.095)) continue;
-
-                int bandTop = y0 + Math.Max(0, s - (int)(H * 0.012));
-                int bandBot = y0 + Math.Min(nRows - 1, e + (int)(H * 0.014)) + 1;
+                int bandTop = y0 + Math.Max(0, s - (int)(H * 0.016));
+                int bandBot = y0 + Math.Min(nRows - 1, e + (int)(H * 0.018)) + 1;
                 if (rects.Count > 0 && bandTop < rects[rects.Count - 1].Bottom + 2)
                     bandTop = rects[rects.Count - 1].Bottom + 2;
                 if (bandBot - bandTop < minIconH) continue;
