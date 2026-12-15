@@ -390,7 +390,22 @@ namespace GameTranslator
             body = StripUiArtifacts(body);
             speaker = StripUiArtifacts(speaker);
 
+            bool isJa = _profile != null && !string.IsNullOrEmpty(_profile.source_lang)
+                && _profile.source_lang.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
+            if (isJa)
+            {
+                body = FilterNonJapaneseNoiseLines(body);
+                if (!string.IsNullOrEmpty(speaker) && !LooksLikeJapaneseText(speaker, 1, 0.45))
+                    speaker = "";
+            }
+
             if (string.IsNullOrWhiteSpace(body)) return;
+            if (isJa)
+            {
+                double minJpRatio = _profile.Cfg("dialogue_min_jp_ratio", 0.45);
+                int minJpChars = Math.Max(1, (int)_profile.Cfg("dialogue_min_jp_chars", 2));
+                if (!LooksLikeJapaneseText(body, minJpChars, minJpRatio)) return;
+            }
 
             // Deduplicate on dialogue body so speaker-area scanline/cursor jitter never logs the same line twice.
             // Also guard against tiny background/film-grain jitter re-OCRing the same line with ellipsis/dakuten noise.
@@ -615,17 +630,40 @@ namespace GameTranslator
             return LeadingBadgeRx.Replace(s, "").Trim();
         }
 
-        // Real choices are sentences: at least 2 Japanese chars, and mostly Japanese among letters/digits
-        private static bool LooksLikeChoiceText(string s)
+        // Shared Japanese/CJK character ratio check used by both dialogue and choices across all games.
+        internal static bool LooksLikeJapaneseText(string s, int minJpChars, double minRatio)
         {
+            if (string.IsNullOrWhiteSpace(s)) return false;
             int jp = 0, total = 0;
             foreach (char c in s)
             {
                 if (!char.IsLetterOrDigit(c)) continue; // punctuation (……、？) is neutral
                 total++;
-                if ((c >= '぀' && c <= 'ヿ') || (c >= '一' && c <= '鿿') || (c >= '㐀' && c <= '䶿')) jp++;
+                if ((c >= '\u3040' && c <= '\u30FF') || (c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF')) jp++;
             }
-            return jp >= 2 && total > 0 && (double)jp / total >= 0.6;
+            return jp >= minJpChars && total > 0 && (double)jp / total >= minRatio;
+        }
+
+        // Drops stray non-Japanese HUD/OCR noise lines (e.g. "r", "2M", "62ms", "Lv.90", "19110/19110")
+        // from multi-line Japanese dialogue/quest OCR output.
+        internal static string FilterNonJapaneseNoiseLines(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            var lines = s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var kept = new List<string>();
+            foreach (var raw in lines)
+            {
+                string t = raw.Trim();
+                if (t.Length == 0) continue;
+                if (LooksLikeJapaneseText(t, 1, 0.30)) kept.Add(t);
+            }
+            return string.Join("\n", kept.ToArray()).Trim();
+        }
+
+        // Real choices are sentences: at least 2 Japanese chars, and mostly Japanese among letters/digits
+        private static bool LooksLikeChoiceText(string s)
+        {
+            return LooksLikeJapaneseText(s, 2, 0.6);
         }
 
         // Keep a small rolling set of downscaled frames for diagnosing choice false positives

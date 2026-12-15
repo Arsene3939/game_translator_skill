@@ -408,7 +408,7 @@ namespace GameTranslator
                         gapX++;
                         if (gapX > maxIconGap)
                         {
-                            if (wCnt >= 3) break;
+                            if (wCnt >= minIconW) break;
                             wCnt = 0; firstX = -1; lastX = iconX0; gapX = 0;
                         }
                     }
@@ -429,13 +429,24 @@ namespace GameTranslator
             while (i < nRows)
             {
                 if (!iconRow[i]) { i++; continue; }
-                int s = i, e = i, gap = 0, maxR = iconX0;
+                int s = i, e = i, gap = 0, refR = iconRight[i];
+                int maxShiftX = Math.Max(8, (int)(W * 0.014));
+                var rights = new List<int>();
                 while (i < nRows)
                 {
-                    if (iconRow[i]) { gap = 0; e = i; if (iconRight[i] > maxR) maxR = iconRight[i]; }
-                    else { gap++; if (gap > Math.Max(3, H / 180)) break; }
+                    if (iconRow[i] && Math.Abs(iconRight[i] - refR) <= maxShiftX)
+                    {
+                        gap = 0; e = i; rights.Add(iconRight[i]);
+                    }
+                    else
+                    {
+                        gap++;
+                        if (gap > Math.Max(3, H / 180)) break;
+                    }
                     i++;
                 }
+                rights.Sort();
+                int maxR = rights.Count > 0 ? rights[(rights.Count * 2) / 3] : iconX0;
                 int ih = e - s + 1;
                 if (ih < minIconH || ih > maxIconH) continue;
 
