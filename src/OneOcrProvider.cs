@@ -186,12 +186,45 @@ namespace GameTranslator
             return Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T;
         }
 
+        private static string StageIfWindowsApps(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || dir.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) < 0)
+                return dir;
+            try
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (string.IsNullOrEmpty(home)) return dir;
+                string cacheDir = Path.Combine(home, ".config", "oneocr");
+                Directory.CreateDirectory(cacheDir);
+                string[] files = new string[] { "oneocr.dll", "oneocr.onemodel", "onnxruntime.dll" };
+                foreach (string f in files)
+                {
+                    string src = Path.Combine(dir, f);
+                    string dst = Path.Combine(cacheDir, f);
+                    if (!File.Exists(src)) continue;
+                    bool needCopy = !File.Exists(dst);
+                    if (!needCopy)
+                    {
+                        var si = new FileInfo(src);
+                        var di = new FileInfo(dst);
+                        needCopy = (si.Length != di.Length);
+                    }
+                    if (needCopy) File.Copy(src, dst, true);
+                }
+                if (File.Exists(Path.Combine(cacheDir, "oneocr.dll")) && File.Exists(Path.Combine(cacheDir, "oneocr.onemodel")))
+                    return cacheDir;
+            }
+            catch { }
+            return dir;
+        }
+
         private static OneOcrProvider TryLoadFromDir(string dir, out string error)
         {
             error = "";
             OneOcrProvider prov = null;
             try
             {
+                dir = StageIfWindowsApps(dir);
                 prov = new OneOcrProvider();
                 prov.SourceDir = dir;
 
