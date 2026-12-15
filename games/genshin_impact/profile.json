@@ -18,9 +18,9 @@
   "rois": {
     "speaker": {
       "x": 0.28,
-      "y": 0.745,
+      "y": 0.7,
       "w": 0.44,
-      "h": 0.057
+      "h": 0.14
     },
     "dialogue": {
       "x": 0.14,
@@ -29,10 +29,10 @@
       "h": 0.117
     },
     "choices_search": {
-      "x": 0.648,
+      "x": 0.652,
       "y": 0.44,
       "w": 0.3,
-      "h": 0.325
+      "h": 0.345
     }
   },
   "detector_config": {
@@ -43,16 +43,18 @@
     "bottom_max_avg_luma": 118,
     "text_min_luma": 185,
     "text_max_sat": 52,
-    "text_edge_dark_max": 120,
+    "text_edge_dark_max": 125,
     "text_min_cov": 0.008,
+    "text_min_cov_with_spk": 0.004,
     "text_max_cov": 0.22,
     "text_min_max_trans": 40,
+    "text_min_max_trans_with_spk": 24,
     "text_min_trans_rows": 10,
+    "text_min_trans_rows_with_spk": 8,
     "spk_x0": 0.28,
     "spk_x1": 0.72,
-    "spk_y0": 0.745,
-    "spk_y1": 0.802,
-    "spk_min_cov": 0.006,
+    "spk_y0": 0.7,
+    "spk_y1": 0.84,
     "center_enabled": 1,
     "center_bg_max_luma": 30,
     "center_dark_cov": 0.94,
@@ -66,14 +68,14 @@
     "center_text_max_cov": 0.2,
     "choice_require_dialogue": 1,
     "choice_y0": 0.44,
-    "choice_y1": 0.765,
-    "choice_icon_x0": 0.635,
-    "choice_icon_x1": 0.698,
+    "choice_y1": 0.785,
+    "choice_icon_x0": 0.664,
+    "choice_icon_x1": 0.688,
     "choice_bg_x0": 0.7,
     "choice_bg_x1": 0.915,
-    "choice_crop_x0": 0.695,
+    "choice_crop_x0": 0.688,
     "choice_crop_x1": 0.945,
-    "choice_dark_max": 108,
+    "choice_dark_max": 138,
     "choice_max_count": 5
   }
 }

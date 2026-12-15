@@ -1,0 +1,122 @@
+[
+  {
+    "file": "01_dlg_normal_margarita.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "02_dlg_normal_yangyang.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "03_dlg_normal_chixia.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "04_dlg_normal_rover.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "05_dlg_normal_jinhsi.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "06_dlg_normal_scar.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "07_dlg_normal_cartethyia.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "08_dlg_normal_buling.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "09_dlg_normal_encore.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "10_dlg_normal_3chars.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_speaker"
+  },
+  {
+    "file": "11_choices_3_carlotta.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 3,
+    "scenario": "choices_3"
+  },
+  {
+    "file": "12_choices_1_npc.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 1,
+    "scenario": "choices_1"
+  },
+  {
+    "file": "13_choices_1_encore.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 1,
+    "scenario": "choices_1"
+  },
+  {
+    "file": "14_choices_1_pink.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 1,
+    "scenario": "choices_1"
+  },
+  {
+    "file": "15_cg_letterbox_1.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "cg_letterbox"
+  },
+  {
+    "file": "16_cg_letterbox_2.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "cg_letterbox"
+  },
+  {
+    "file": "17_center_chapter_black.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "center_text"
+  },
+  {
+    "file": "18_neg_exploration.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_exploration"
+  },
+  {
+    "file": "19_neg_map.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_map"
+  },
+  {
+    "file": "20_neg_combat.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_combat"
+  }
+]

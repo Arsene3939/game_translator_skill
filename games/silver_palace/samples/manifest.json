@@ -1,0 +1,110 @@
+[
+  {
+    "file": "01_dlg_story_huginn.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_story"
+  },
+  {
+    "file": "02_dlg_explore_huginn.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_explore"
+  },
+  {
+    "file": "03_dlg_street.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_explore"
+  },
+  {
+    "file": "04_dlg_story_maid.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_story"
+  },
+  {
+    "file": "05_dlg_story_servant.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_story"
+  },
+  {
+    "file": "06_dlg_investigation_board.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "dialogue_investigation"
+  },
+  {
+    "file": "07_dlg_boss_subtitle_1.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "cg_boss_subtitle"
+  },
+  {
+    "file": "08_dlg_boss_subtitle_2.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "cg_boss_subtitle"
+  },
+  {
+    "file": "09_tutorial_dark_1.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "tutorial_text"
+  },
+  {
+    "file": "10_tutorial_dark_2.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "tutorial_text"
+  },
+  {
+    "file": "11_tutorial_dark_3.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "tutorial_text"
+  },
+  {
+    "file": "12_neg_combat_werewolf.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_combat"
+  },
+  {
+    "file": "13_neg_explore_hall.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_exploration"
+  },
+  {
+    "file": "14_neg_puzzle.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_puzzle"
+  },
+  {
+    "file": "15_neg_char_menu.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_menu"
+  },
+  {
+    "file": "16_neg_street_explore.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_exploration"
+  },
+  {
+    "file": "17_neg_status_menu.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_menu"
+  },
+  {
+    "file": "18_neg_cg_notext.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 0,
+    "scenario": "neg_notext"
+  }
+]

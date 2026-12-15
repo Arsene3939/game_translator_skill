@@ -168,7 +168,7 @@ namespace GameTranslator
             double dLft = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.03), (int)(H * 0.24), (int)(W * 0.14), (int)(H * 0.78), bgMaxL);
             double dRgt = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.86), (int)(H * 0.24), (int)(W * 0.97), (int)(H * 0.78), bgMaxL);
             double outerDark = (dTop + dBot + dLft + dRgt) * 0.25;
-            if (outerDark < p.Cfg("tutorial_outer_dark", 0.58)) return;
+            if (outerDark < p.Cfg("tutorial_outer_dark", 0.74)) return;
 
             int tx0 = (int)(W * p.Cfg("tutorial_x0", 0.16));
             int tx1 = (int)(W * p.Cfg("tutorial_x1", 0.84));
@@ -177,7 +177,7 @@ namespace GameTranslator
             var roi = Rectangle.FromLTRB(tx0, ty0, tx1, ty1);
 
             double avgL = FastBitmapUtil.SampleAvgLuma(buf, stride, W, H, tx0, ty0, tx1, ty1);
-            if (avgL > p.Cfg("tutorial_max_luma", 75)) return;
+            if (avgL > p.Cfg("tutorial_max_luma", 60)) return;
 
             int rad = Math.Max(2, (int)Math.Round(H / 260.0));
             int cnt;
