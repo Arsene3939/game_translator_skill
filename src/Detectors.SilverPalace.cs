@@ -89,7 +89,7 @@ namespace GameTranslator
         {
             int dx0 = (int)(W * p.Cfg("text_x0", 0.17));
             int dx1 = (int)(W * p.Cfg("text_x1", 0.84));
-            int dy0 = (int)(H * p.Cfg("text_y0", 0.818));
+            int dy0 = (int)(H * p.Cfg("text_y0", 0.778));
             int dy1 = (int)(H * p.Cfg("text_y1", 0.950));
             var dlgRect = Rectangle.FromLTRB(dx0, dy0, dx1, dy1);
 
@@ -129,7 +129,7 @@ namespace GameTranslator
             // Reject full-height bright HUD / puzzle / exploration glare
             if (activeRowFrac > p.Cfg("text_max_active_row_frac", 0.48)) return;
             // Require crisp character stroke transitions (rejects stamina bar & blank CG)
-            if (maxRowTrans < (int)p.Cfg("text_min_max_trans", 14) || transRows < (int)p.Cfg("text_min_trans_rows", 7)) return;
+            if (maxRowTrans < (int)p.Cfg("text_min_max_trans", 18) || transRows < (int)p.Cfg("text_min_trans_rows", 7)) return;
 
             // On bright backdrops (avgLuma > 84, e.g. sunny street dialogue), require dense single-line crisp text
             // to cleanly separate street dialogue from combat stamina HUD & bright character menus.
@@ -208,7 +208,7 @@ namespace GameTranslator
             // gates reject the frame: anchor strictly on an edged warm-gold inline speaker prefix ("Arsene・探偵:").
             int sx0 = (int)(W * 0.17);
             int sx1 = (int)(W * 0.52);
-            int sy0 = (int)(H * 0.805);
+            int sy0 = (int)(H * 0.778);
             int sy1 = (int)(H * 0.870);
             int rad = Math.Max(2, (int)Math.Round(H / 260.0));
             int nRows = sy1 - sy0;
@@ -286,7 +286,7 @@ namespace GameTranslator
             int txtX0 = bestRx;
             int txtX1 = (int)(W * p.Cfg("text_x1", 0.84));
             int txtY0 = Math.Max(0, bestY0 - (int)(H * 0.008));
-            int txtY1 = Math.Min(H, bestY1 + (int)(H * 0.055));
+            int txtY1 = Math.Min(H, bestY1 + (int)(H * 0.085));
             var txtRect = Rectangle.FromLTRB(txtX0, txtY0, txtX1, txtY1);
             int tCnt;
             bool[] tMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, txtRect, 182, 58, 125, rad, out tCnt);
@@ -377,7 +377,7 @@ namespace GameTranslator
         {
             // Verify circular dark minimap sits above the quest tracker (rejects menus / full-screen CG)
             double minimapDark = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H,
-                (int)(W * 0.055), (int)(H * 0.055), (int)(W * 0.135), (int)(H * 0.195), 70);
+                (int)(W * 0.055), (int)(H * 0.055), (int)(W * 0.135), (int)(H * 0.195), 125);
             if (minimapDark < 0.50) return;
 
             // White double-diamond quest icon immediately left of the objective title
@@ -441,14 +441,33 @@ namespace GameTranslator
         private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,
             DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
         {
+            // 1) Standard right-side story dialogue choices (icon ~0.637..0.658)
+            DetectChoicesInBand(buf, stride, W, H, p, snap, edits,
+                p.Cfg("choice_icon_x0", 0.637), p.Cfg("choice_icon_x1", 0.658),
+                p.Cfg("choice_bg_x0", 0.640), p.Cfg("choice_bg_x1", 0.840),
+                p.Cfg("choice_crop_x1", 0.96), (int)p.Cfg("choice_dark_max", 80));
+
+            // 2) Overworld center-right F-interact prompts (e.g. "[F] 💬 | 新聞の売り子", icon ~0.527..0.546)
+            if (!snap.HasChoices && !snap.HasDialogue && p.Cfg("interact_enabled", 1) >= 0.5)
+            {
+                DetectChoicesInBand(buf, stride, W, H, p, snap, edits,
+                    p.Cfg("interact_icon_x0", 0.527), p.Cfg("interact_icon_x1", 0.546),
+                    p.Cfg("interact_bg_x0", 0.520), p.Cfg("interact_bg_x1", 0.690),
+                    p.Cfg("interact_crop_x1", 0.78), (int)p.Cfg("interact_dark_max", 95));
+            }
+        }
+
+        private static void DetectChoicesInBand(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits,
+            double iconX0Frac, double iconX1Frac, double bgX0Frac, double bgX1Frac, double cropX1Frac, int darkMax)
+        {
             int y0 = (int)(H * p.Cfg("choice_y0", 0.38));
             int y1 = (int)(H * p.Cfg("choice_y1", 0.78));
-            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.637));
-            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.658));
-            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.640));
-            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.840));
-            int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.96));
-            int darkMax = (int)p.Cfg("choice_dark_max", 80);
+            int iconX0 = (int)(W * iconX0Frac);
+            int iconX1 = (int)(W * iconX1Frac);
+            int bgX0 = (int)(W * bgX0Frac);
+            int bgX1 = (int)(W * bgX1Frac);
+            int cropX1 = (int)(W * cropX1Frac);
 
             int nRows = y1 - y0;
             if (nRows <= 10) return;

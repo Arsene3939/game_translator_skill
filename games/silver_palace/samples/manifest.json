@@ -124,5 +124,23 @@
     "expect_dialogue": true,
     "expect_choices": 0,
     "note": "Bright detective-vision white backdrop with inline gold speaker (Arsene・探偵:) + 2-line subtitle"
+  },
+  {
+    "file": "22_live_quest_daytime.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Daytime outdoor exploration with top-left quest tracker (事件ファイル / 新聞の売り子と話す)"
+  },
+  {
+    "file": "23_live_interact_center.jpg",
+    "expect_dialogue": false,
+    "expect_choices": 1,
+    "note": "Overworld center-right F-interact prompt (新聞の売り子) with daytime minimap"
+  },
+  {
+    "file": "24_live_dlg_3lines.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "3-line wrapped subtitle (line 1 starts at y=0.785 above old text_y0=0.818)"
   }
 ]

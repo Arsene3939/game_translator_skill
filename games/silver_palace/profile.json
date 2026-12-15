@@ -24,9 +24,9 @@
     },
     "dialogue": {
       "x": 0.17,
-      "y": 0.818,
+      "y": 0.778,
       "w": 0.67,
-      "h": 0.132
+      "h": 0.172
     },
     "choices_search": {
       "x": 0.64,
@@ -38,7 +38,7 @@
   "detector_config": {
     "text_x0": 0.17,
     "text_x1": 0.84,
-    "text_y0": 0.818,
+    "text_y0": 0.778,
     "text_y1": 0.95,
     "bottom_max_avg_luma": 128,
     "text_min_luma": 182,
@@ -47,7 +47,7 @@
     "text_min_cov": 0.0024,
     "text_max_cov": 0.16,
     "text_max_active_row_frac": 0.48,
-    "text_min_max_trans": 14,
+    "text_min_max_trans": 18,
     "text_min_trans_rows": 7,
     "tutorial_enabled": 1,
     "tutorial_bg_max_luma": 55,
