@@ -43,9 +43,14 @@
 ## 系統需求
 
 1. **作業系統**：Windows 10 / 11（建議 Windows 11 以啟用無黃框的 WGC 視窗擷取）。
-2. **Windows 日文 OCR 語言包（必裝）**：
-   - 開啟 **Windows 設定 → 時間與語言 → 語言與地區 → 新增語言 → 日本語（Japanese）**。
-   - 安裝時務必勾選 **「光學字元辨識（Optical Character Recognition）」**。
+2. **OCR 引擎（三層自動備援）**：
+   - **優先：Windows 11 本機 OneOCR（自動偵測）**：與剪取工具（`Win+Shift+T`）同源的神經網路引擎，會自動搜尋系統內建的 `Microsoft.ScreenSketch` 或專案下的 `ocr\oneocr\`，免裝語言包即支援高準度日文辨識。
+   - **第一備援：本機開源神經網路 RapidOCR（選裝，建議安裝）**：當環境找不到 OneOCR（例如 Windows 10 或未安裝新版剪取工具）時自動降級使用：
+     ```powershell
+     pip install rapidocr onnxruntime pillow
+     ```
+   - **最終保底：Windows 內建日文 OCR（建議安裝）**：若上述兩者皆不可用，自動降級至 `Windows.Media.Ocr`（開啟 **Windows 設定 → 時間與語言 → 語言與地區 → 新增語言 → 日本語（Japanese）** 並勾選 **「光學字元辨識」**）。
+   - **降級提醒**：一旦觸發備援，工具列會顯示琥珀色 `⚠ OCR: RapidOCR / WinOCR (Fallback)`（滑鼠懸停可看原因），並同步於 `state\current.json` 與每筆事件寫入 `ocr_engine` / `ocr_fallback` / `ocr_fallback_reason` 供翻譯 Agent 感知。
 3. **翻譯後端（擇一）**：
    - **Antigravity CLI (`agy`)**（推薦，支援零 PowerShell 延遲的 MCP 通道）
    - **Claude Code**
