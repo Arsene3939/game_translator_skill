@@ -40,7 +40,7 @@
     "text_x1": 0.86,
     "text_y0": 0.805,
     "text_y1": 0.922,
-    "bottom_max_avg_luma": 118,
+    "bottom_max_avg_luma": 140,
     "text_min_luma": 185,
     "text_max_sat": 52,
     "text_edge_dark_max": 142,
@@ -53,7 +53,7 @@
     "text_min_trans_rows_with_spk": 8,
     "spk_x0": 0.28,
     "spk_x1": 0.72,
-    "spk_y0": 0.7,
+    "spk_y0": 0.74,
     "spk_y1": 0.84,
     "center_enabled": 1,
     "center_bg_max_luma": 30,
@@ -77,6 +77,7 @@
     "choice_crop_x1": 0.945,
     "choice_dark_max": 138,
     "choice_max_count": 5,
-    "sig_jitter_tol": 0.055
+    "sig_jitter_tol": 0.055,
+    "bottom_max_avg_luma_with_spk": 175
   }
 }

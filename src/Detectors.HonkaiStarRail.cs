@@ -107,7 +107,7 @@ namespace GameTranslator
             int rw = dlgRect.Width, rh = dlgRect.Height;
             double area = Math.Max(1.0, (rw * rh) / 4.0);
             double edgCov = dlgCnt / area;
-            if (edgCov < p.Cfg("text_min_cov", 0.0018) || edgCov > p.Cfg("text_max_cov", 0.20)) return;
+            if (edgCov < p.Cfg("text_min_cov", 0.0018) || edgCov > p.Cfg("text_max_cov", 0.26)) return;
 
             int activeRows = 0, transRows = 0, maxRowTrans = 0;
             for (int y = 0; y < rh; y++)
@@ -127,7 +127,7 @@ namespace GameTranslator
             }
 
             double activeRowFrac = (double)activeRows / Math.Max(1, rh);
-            if (activeRowFrac > p.Cfg("text_max_active_row_frac", 0.62)) return;
+            if (activeRowFrac > p.Cfg("text_max_active_row_frac", 0.78)) return;
             if (maxRowTrans < (int)p.Cfg("text_min_max_trans", 18) || transRows < (int)p.Cfg("text_min_trans_rows", 8)) return;
 
             int sy0 = (int)(H * p.Cfg("spk_y0", 0.735));

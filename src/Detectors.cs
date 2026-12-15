@@ -239,12 +239,15 @@ namespace GameTranslator
             var m = new bool[rw * rh];
             count = 0;
             int left = r.Left, top = r.Top;
+            int rad2 = rad * 2;
             for (int y = 0; y < rh; y++)
             {
                 int py = top + y;
                 int rowOff = py * stride;
                 int yUpOff = (py - rad >= 0 ? py - rad : 0) * stride;
                 int yDnOff = (py + rad < H ? py + rad : H - 1) * stride;
+                int yUp2Off = (py - rad2 >= 0 ? py - rad2 : 0) * stride;
+                int yDn2Off = (py + rad2 < H ? py + rad2 : H - 1) * stride;
                 int mRow = y * rw;
                 for (int x = 0; x < rw; x++)
                 {
@@ -257,35 +260,37 @@ namespace GameTranslator
                     int minC = rr < g ? (rr < b ? rr : b) : (g < b ? g : b);
                     if (maxC - minC > maxSat) continue;
 
-                    int uIdx = yUpOff + px * 4;
+                    int px4 = px * 4;
+                    int uIdx = yUpOff + px4;
                     if (((buf[uIdx + 2] * 77 + buf[uIdx + 1] * 150 + buf[uIdx] * 29) >> 8) <= darkMax)
-                    {
-                        m[mRow + x] = true;
-                        if (((x | y) & 1) == 0) count++;
-                        continue;
-                    }
-                    int dIdx = yDnOff + px * 4;
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
+                    int dIdx = yDnOff + px4;
                     if (((buf[dIdx + 2] * 77 + buf[dIdx + 1] * 150 + buf[dIdx] * 29) >> 8) <= darkMax)
-                    {
-                        m[mRow + x] = true;
-                        if (((x | y) & 1) == 0) count++;
-                        continue;
-                    }
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
                     int xLt = px - rad >= 0 ? px - rad : 0;
                     int lIdx = rowOff + xLt * 4;
                     if (((buf[lIdx + 2] * 77 + buf[lIdx + 1] * 150 + buf[lIdx] * 29) >> 8) <= darkMax)
-                    {
-                        m[mRow + x] = true;
-                        if (((x | y) & 1) == 0) count++;
-                        continue;
-                    }
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
                     int xRt = px + rad < W ? px + rad : W - 1;
                     int rIdx = rowOff + xRt * 4;
                     if (((buf[rIdx + 2] * 77 + buf[rIdx + 1] * 150 + buf[rIdx] * 29) >> 8) <= darkMax)
-                    {
-                        m[mRow + x] = true;
-                        if (((x | y) & 1) == 0) count++;
-                    }
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
+
+                    // Second ring (rad*2) preserves solid interiors of dense kanji strokes (e.g. 春, 皇, 議)
+                    int u2Idx = yUp2Off + px4;
+                    if (((buf[u2Idx + 2] * 77 + buf[u2Idx + 1] * 150 + buf[u2Idx] * 29) >> 8) <= darkMax)
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
+                    int d2Idx = yDn2Off + px4;
+                    if (((buf[d2Idx + 2] * 77 + buf[d2Idx + 1] * 150 + buf[d2Idx] * 29) >> 8) <= darkMax)
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
+                    int xLt2 = px - rad2 >= 0 ? px - rad2 : 0;
+                    int l2Idx = rowOff + xLt2 * 4;
+                    if (((buf[l2Idx + 2] * 77 + buf[l2Idx + 1] * 150 + buf[l2Idx] * 29) >> 8) <= darkMax)
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; continue; }
+                    int xRt2 = px + rad2 < W ? px + rad2 : W - 1;
+                    int r2Idx = rowOff + xRt2 * 4;
+                    if (((buf[r2Idx + 2] * 77 + buf[r2Idx + 1] * 150 + buf[r2Idx] * 29) >> 8) <= darkMax)
+                    { m[mRow + x] = true; if (((x | y) & 1) == 0) count++; }
                 }
             }
             return m;

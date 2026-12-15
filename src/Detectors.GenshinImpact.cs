@@ -47,7 +47,7 @@ namespace GameTranslator
             int i = y * stride + x * 4;
             int b = buf[i], g = buf[i + 1], r = buf[i + 2];
             int l = (r * 77 + g * 150 + b * 29) >> 8;
-            return r >= 190 && g >= 140 && (r - b) >= 60 && l >= 150;
+            return r >= 195 && g >= 145 && b <= 115 && (r - b) >= 95 && (g - b) >= 50 && l >= 150;
         }
 
         private static bool DetectCenterNarration(byte[] buf, int stride, int W, int H, GameProfile p,
@@ -90,7 +90,7 @@ namespace GameTranslator
             out Rectangle spkRect)
         {
             spkRect = Rectangle.Empty;
-            int sy0 = (int)(H * p.Cfg("spk_y0", 0.70));
+            int sy0 = (int)(H * p.Cfg("spk_y0", 0.74));
             int sy1 = (int)(H * p.Cfg("spk_y1", 0.84));
             int sx0 = (int)(W * p.Cfg("spk_x0", 0.28));
             int sx1 = (int)(W * p.Cfg("spk_x1", 0.72));
@@ -165,7 +165,7 @@ namespace GameTranslator
                 int cx = (lx + rx) / 2;
                 if (Math.Abs(cx - W / 2) > W * 0.14) continue;
 
-                if (score > bestScore)
+                if (bestY0 < 0 || (sy0 + e) > bestY1 || score > bestScore * 2)
                 {
                     bestScore = score;
                     bestY0 = sy0 + effS;
@@ -203,7 +203,8 @@ namespace GameTranslator
             if (dlgRect.Height < 16) return;
 
             double avgLuma = FastBitmapUtil.SampleAvgLuma(buf, stride, W, H, dx0, dy0, dx1, dy1);
-            if (avgLuma > p.Cfg("bottom_max_avg_luma", 118)) return;
+            double maxAvgL = hasSpk ? p.Cfg("bottom_max_avg_luma_with_spk", 175) : p.Cfg("bottom_max_avg_luma", 140);
+            if (avgLuma > maxAvgL) return;
 
             int rad = Math.Max(2, (int)Math.Round(H / 260.0));
             int minL = (int)p.Cfg("text_min_luma", 185);
