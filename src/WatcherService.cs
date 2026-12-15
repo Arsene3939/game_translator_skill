@@ -375,10 +375,14 @@ namespace GameTranslator
             // Deduplicate on dialogue body so speaker-area scanline/cursor jitter never logs the same line twice.
             // Also guard against tiny background/film-grain jitter re-OCRing the same line with ellipsis/dakuten noise.
             string key = NormalizeKey(body);
+            double simThresh = _profile.Cfg("text_dedupe_sim", 0.72);
             bool sameAsLast = (key == _lastEmittedDlgKey)
                 || (!string.IsNullOrEmpty(_lastEmittedDlgKey)
                     && !BodySignatureChangedSignificantly(_lastEmittedDlgSig, snap.DialogueSignature, 0.02)
-                    && NormalizeOcrJitterKey(body) == NormalizeOcrJitterKey(_lastEmittedDlgKey));
+                    && NormalizeOcrJitterKey(body) == NormalizeOcrJitterKey(_lastEmittedDlgKey))
+                || (!string.IsNullOrEmpty(_lastEmittedDlgKey)
+                    && simThresh > 0
+                    && IsSimilarDialogueText(_lastEmittedDlgKey, body, simThresh));
             if (!forced && sameAsLast)
             {
                 var ph = DialoguePendingChanged;
@@ -609,6 +613,104 @@ namespace GameTranslator
 
         // Collapses common Windows JP OCR jitter (ellipsis/dot run length, dakuten/handakuten drops, full/half punctuation).
         // Used only when the dialogue visual signature barely changed (<2% cells), so distinct lines are never swallowed.
+
+        // Core CJK/kana/alphanumeric normalization (strips whitespace, punctuation, and combining dakuten/handakuten)
+        // for robust OCR-jitter similarity matching across 3D animated backdrops.
+        private static string NormalizeCoreText(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string decomp = s.Normalize(System.Text.NormalizationForm.FormKD);
+            var sb = new System.Text.StringBuilder(decomp.Length);
+            for (int i = 0; i < decomp.Length; i++)
+            {
+                char ch = decomp[i];
+                if (char.IsWhiteSpace(ch) || ch == '\u3099' || ch == '\u309A') continue;
+                if ((ch >= '\u3040' && ch <= '\u30FF') || (ch >= '\u4E00' && ch <= '\u9FFF') || char.IsLetterOrDigit(ch))
+                    sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        private static double LevenshteinSim(string a, string b)
+        {
+            int m = a.Length, n = b.Length;
+            if (m == 0 && n == 0) return 1.0;
+            if (m == 0 || n == 0) return 0.0;
+            var dp = new int[n + 1];
+            for (int j = 0; j <= n; j++) dp[j] = j;
+            for (int i = 1; i <= m; i++)
+            {
+                int prev = dp[0];
+                dp[0] = i;
+                char ca = a[i - 1];
+                for (int j = 1; j <= n; j++)
+                {
+                    int tmp = dp[j];
+                    int cost = (ca == b[j - 1]) ? 0 : 1;
+                    int del = dp[j] + 1;
+                    int ins = dp[j - 1] + 1;
+                    int sub = prev + cost;
+                    dp[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+                    prev = tmp;
+                }
+            }
+            return 1.0 - (double)dp[n] / Math.Max(m, n);
+        }
+
+        private static void BigramSimilarity(string prev, string cur, out double dice, out double curContainedInPrev)
+        {
+            if (prev.Length < 2 || cur.Length < 2)
+            {
+                double ls = LevenshteinSim(prev, cur);
+                dice = ls;
+                curContainedInPrev = (cur.Length <= prev.Length) ? ls : 0.0;
+                return;
+            }
+            var prevMap = new Dictionary<int, int>(prev.Length);
+            int prevTot = prev.Length - 1;
+            for (int i = 0; i < prevTot; i++)
+            {
+                int k = (prev[i] << 16) | prev[i + 1];
+                int c;
+                prevMap.TryGetValue(k, out c);
+                prevMap[k] = c + 1;
+            }
+            int inter = 0;
+            int curTot = cur.Length - 1;
+            for (int i = 0; i < curTot; i++)
+            {
+                int k = (cur[i] << 16) | cur[i + 1];
+                int c;
+                if (prevMap.TryGetValue(k, out c) && c > 0)
+                {
+                    inter++;
+                    prevMap[k] = c - 1;
+                }
+            }
+            dice = (2.0 * inter) / (prevTot + curTot);
+            curContainedInPrev = (cur.Length <= prev.Length && curTot > 0) ? ((double)inter / curTot) : 0.0;
+        }
+
+        // Compares previous emitted dialogue vs new OCR body using combined Levenshtein + character-bigram Dice
+        // (immune to Windows OCR line-order swaps) + shorter-subset containment (catches dropped-line flicker
+        // while still allowing typewriter/full-line expansion).
+        internal static bool IsSimilarDialogueText(string prevText, string curText, double threshold)
+        {
+            string a = NormalizeCoreText(prevText);
+            string b = NormalizeCoreText(curText);
+            if (a.Length == 0 || b.Length == 0) return false;
+            if (a == b) return true;
+            if (Math.Min(a.Length, b.Length) < 6)
+                return LevenshteinSim(a, b) >= Math.Max(0.85, threshold);
+
+            double dice, contain;
+            BigramSimilarity(a, b, out dice, out contain);
+            if (b.Length <= a.Length && contain >= Math.Max(0.80, threshold + 0.08))
+                return true;
+            if (dice >= threshold) return true;
+            return LevenshteinSim(a, b) >= threshold;
+        }
+
         private static string NormalizeOcrJitterKey(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
