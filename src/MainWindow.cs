@@ -1534,34 +1534,63 @@ namespace GameTranslator
 
         private void OnEventEmitted(OcrEvent ev, bool skipTranslation)
         {
-            if (!skipTranslation) UpdateStatusUi("translating");
+            var entry = _store.GetEntryById(ev.id);
+            bool isCacheHit = !skipTranslation && entry != null && (
+                (ev.type == "dialogue" && !string.IsNullOrWhiteSpace(entry.zh))
+                || (ev.type == "choices" && entry.choices_zh != null && entry.choices_zh.Count > 0));
+
+            if (!skipTranslation && !isCacheHit) UpdateStatusUi("translating");
+            else if (isCacheHit) UpdateStatusUi(_watcher.IsPaused ? "paused" : "monitoring");
+
             if (ev.type == "dialogue")
             {
                 _currentDialogueEventId = ev.id;
-                _speakerText.Text = string.IsNullOrEmpty(ev.speaker) ? "旁白" : ev.speaker;
-                _jpText.Text = ev.jp;
-                _jpText.Visibility = Visibility.Visible;
-                // Hide stale overlay text immediately once a new dialogue line is detected until the new translation arrives
-                if (_overlay != null) _overlay.ClearDialogue();
-                if (skipTranslation)
+                if (isCacheHit)
                 {
-                    _eventIdText.Text = string.Format("#{0} 僅記錄原文（點 ↻ 可單句翻譯）", ev.id);
-                    _zhText.Text = "（翻譯已暫停，僅記錄原文）";
-                    _zhText.Opacity = 0.65;
+                    _speakerText.Text = FormatSpeaker(entry.speaker, entry.speaker_zh);
+                    _eventIdText.Text = string.Format("#{0} · 快取", entry.id);
+                    _zhText.Text = entry.zh;
+                    _zhText.Opacity = 1.0;
+                    _jpText.Text = !string.IsNullOrWhiteSpace(entry.jp_fixed) ? entry.jp_fixed : entry.jp;
+                    _jpText.Visibility = Visibility.Visible;
+                    if (_overlay != null)
+                        _overlay.UpdateDialogue(!string.IsNullOrWhiteSpace(entry.speaker_zh) ? entry.speaker_zh : entry.speaker, entry.zh);
                 }
                 else
                 {
-                    _eventIdText.Text = string.Format("#{0} 翻譯中…", ev.id);
-                    _zhText.Opacity = 0.45;
+                    _speakerText.Text = string.IsNullOrEmpty(ev.speaker) ? "旁白" : ev.speaker;
+                    _jpText.Text = ev.jp;
+                    _jpText.Visibility = Visibility.Visible;
+                    // Hide stale overlay text immediately once a new dialogue line is detected until the new translation arrives
+                    if (_overlay != null) _overlay.ClearDialogue();
+                    if (skipTranslation)
+                    {
+                        _eventIdText.Text = string.Format("#{0} 僅記錄原文（點 ↻ 可單句翻譯）", ev.id);
+                        _zhText.Text = "（翻譯已暫停，僅記錄原文）";
+                        _zhText.Opacity = 0.65;
+                    }
+                    else
+                    {
+                        _eventIdText.Text = string.Format("#{0} 翻譯中…", ev.id);
+                        _zhText.Opacity = 0.45;
+                    }
                 }
-                AddOrUpdateBacklogRow(_store.GetEntryById(ev.id));
+                AddOrUpdateBacklogRow(entry);
             }
             else if (ev.type == "choices")
             {
                 _currentChoicesEventId = ev.id;
-                if (_overlay != null) _overlay.ClearChoices();
-                RenderChoices(ev.choices, null, !skipTranslation);
-                AddOrUpdateBacklogRow(_store.GetEntryById(ev.id));
+                if (isCacheHit)
+                {
+                    RenderChoices(entry.choices, entry.choices_zh, false);
+                    if (_overlay != null) _overlay.UpdateChoices(entry.choices_zh);
+                }
+                else
+                {
+                    if (_overlay != null) _overlay.ClearChoices();
+                    RenderChoices(ev.choices, null, !skipTranslation);
+                }
+                AddOrUpdateBacklogRow(entry);
             }
         }
 
