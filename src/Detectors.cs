@@ -231,6 +231,161 @@ namespace GameTranslator
             return tot > 0 ? (double)sum / tot : 0;
         }
 
+
+        public static bool[] BuildEdgedWhiteMask(byte[] buf, int stride, int W, int H, Rectangle r,
+            int minLuma, int maxSat, int darkMax, int rad, out int count)
+        {
+            int rw = r.Width, rh = r.Height;
+            var m = new bool[rw * rh];
+            count = 0;
+            int left = r.Left, top = r.Top;
+            for (int y = 0; y < rh; y++)
+            {
+                int py = top + y;
+                int rowOff = py * stride;
+                int yUpOff = (py - rad >= 0 ? py - rad : 0) * stride;
+                int yDnOff = (py + rad < H ? py + rad : H - 1) * stride;
+                int mRow = y * rw;
+                for (int x = 0; x < rw; x++)
+                {
+                    int px = left + x;
+                    int i = rowOff + px * 4;
+                    int b = buf[i], g = buf[i + 1], rr = buf[i + 2];
+                    int l = (rr * 77 + g * 150 + b * 29) >> 8;
+                    if (l < minLuma) continue;
+                    int maxC = rr > g ? (rr > b ? rr : b) : (g > b ? g : b);
+                    int minC = rr < g ? (rr < b ? rr : b) : (g < b ? g : b);
+                    if (maxC - minC > maxSat) continue;
+
+                    int uIdx = yUpOff + px * 4;
+                    if (((buf[uIdx + 2] * 77 + buf[uIdx + 1] * 150 + buf[uIdx] * 29) >> 8) <= darkMax)
+                    {
+                        m[mRow + x] = true;
+                        if (((x | y) & 1) == 0) count++;
+                        continue;
+                    }
+                    int dIdx = yDnOff + px * 4;
+                    if (((buf[dIdx + 2] * 77 + buf[dIdx + 1] * 150 + buf[dIdx] * 29) >> 8) <= darkMax)
+                    {
+                        m[mRow + x] = true;
+                        if (((x | y) & 1) == 0) count++;
+                        continue;
+                    }
+                    int xLt = px - rad >= 0 ? px - rad : 0;
+                    int lIdx = rowOff + xLt * 4;
+                    if (((buf[lIdx + 2] * 77 + buf[lIdx + 1] * 150 + buf[lIdx] * 29) >> 8) <= darkMax)
+                    {
+                        m[mRow + x] = true;
+                        if (((x | y) & 1) == 0) count++;
+                        continue;
+                    }
+                    int xRt = px + rad < W ? px + rad : W - 1;
+                    int rIdx = rowOff + xRt * 4;
+                    if (((buf[rIdx + 2] * 77 + buf[rIdx + 1] * 150 + buf[rIdx] * 29) >> 8) <= darkMax)
+                    {
+                        m[mRow + x] = true;
+                        if (((x | y) & 1) == 0) count++;
+                    }
+                }
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// Zeros out non-subtitle background rows (rows lacking text stroke transitions) so 3D scene motion
+        /// outside subtitle lines cannot pollute signatures or OCR, and returns a tight padded local bounding box.
+        /// </summary>
+        public static Rectangle IsolateSubtitleText(bool[] m, int w, int h, int minRowTrans, out int cleanCount)
+        {
+            var keepRow = new bool[h];
+            for (int y = 0; y < h; y++)
+            {
+                int off = y * w;
+                int tr = 0; bool prev = false;
+                for (int x = 0; x < w; x += 2)
+                {
+                    bool v = m[off + x];
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if (tr >= minRowTrans)
+                {
+                    int y0 = Math.Max(0, y - 3);
+                    int y1 = Math.Min(h - 1, y + 3);
+                    for (int yy = y0; yy <= y1; yy++) keepRow[yy] = true;
+                }
+            }
+
+            int minX = w, maxX = -1, minY = h, maxY = -1;
+            cleanCount = 0;
+            for (int y = 0; y < h; y++)
+            {
+                int off = y * w;
+                if (!keepRow[y])
+                {
+                    Array.Clear(m, off, w);
+                    continue;
+                }
+                for (int x = 0; x < w; x++)
+                {
+                    if (m[off + x])
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                        if (((x | y) & 1) == 0) cleanCount++;
+                    }
+                }
+            }
+
+            if (maxX < minX || maxY < minY) return new Rectangle(0, 0, w, h);
+            int padX = Math.Max(14, w / 48);
+            int padY = Math.Max(6, h / 14);
+            int cx0 = Math.Max(0, minX - padX);
+            int cy0 = Math.Max(0, minY - padY);
+            int cx1 = Math.Min(w, maxX + 1 + padX);
+            int cy1 = Math.Min(h, maxY + 1 + padY);
+            return Rectangle.FromLTRB(cx0, cy0, cx1, cy1);
+        }
+
+        public static bool[] CropMask(bool[] m, int w, Rectangle localCrop)
+        {
+            int cw = localCrop.Width, ch = localCrop.Height;
+            var sub = new bool[cw * ch];
+            for (int y = 0; y < ch; y++)
+                Array.Copy(m, (localCrop.Top + y) * w + localCrop.Left, sub, y * cw, cw);
+            return sub;
+        }
+
+        /// <summary>
+        /// Coarse 3-level grid signature designed for 3D games with semi-transparent subtitles over animated scenes.
+        /// </summary>
+        public static string StableGridSig(bool[] m, int w, int h, int cols, int rows)
+        {
+            if (w <= 0 || h <= 0) return "";
+            var hitc = new int[cols * rows];
+            var totc = new int[cols * rows];
+            for (int y = 0; y < h; y += 2)
+            {
+                int gy = Math.Min(rows - 1, y * rows / h);
+                int rowOff = y * w;
+                for (int x = 0; x < w; x += 2)
+                {
+                    int gx = Math.Min(cols - 1, x * cols / w);
+                    int idx = gy * cols + gx;
+                    totc[idx]++;
+                    if (m[rowOff + x]) hitc[idx]++;
+                }
+            }
+            var c = new char[cols * rows];
+            for (int i = 0; i < c.Length; i++)
+            {
+                double f = totc[i] == 0 ? 0 : (double)hitc[i] / totc[i];
+                c[i] = f < 0.04 ? '0' : (f < 0.18 ? '1' : '2');
+            }
+            return new string(c);
+        }
+
         public static bool IsEdgedWhite(byte[] buf, int stride, int W, int H, int x, int y, int minLuma, int maxSat, int darkMax, int rad)
         {
             int i = y * stride + x * 4;

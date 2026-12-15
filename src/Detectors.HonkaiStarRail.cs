@@ -102,7 +102,7 @@ namespace GameTranslator
             int maxS = (int)p.Cfg("text_max_sat", 55);
             int darkNb = (int)p.Cfg("text_edge_dark_max", 120);
             int dlgCnt;
-            bool[] dlgMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, minL, maxS, darkNb, rad), out dlgCnt);
+            bool[] dlgMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, dlgRect, minL, maxS, darkNb, rad, out dlgCnt);
 
             int rw = dlgRect.Width, rh = dlgRect.Height;
             double area = Math.Max(1.0, (rw * rh) / 4.0);
@@ -156,7 +156,7 @@ namespace GameTranslator
             if (spkCov >= p.Cfg("spk_min_cov", 0.003) && spkCov <= 0.25 && spkTrRows >= 4)
             {
                 snap.SpeakerRoi = spkRect;
-                spkSig = FastBitmapUtil.GridSig(spkMask, spkRect.Width, spkRect.Height, 16, 3);
+                spkSig = FastBitmapUtil.StableGridSig(spkMask, spkRect.Width, spkRect.Height, 8, 1);
                 edits.Add(new KeyValuePair<Rectangle, bool[]>(spkRect, spkMask));
             }
             else
@@ -164,11 +164,16 @@ namespace GameTranslator
                 snap.SpeakerText = "";
             }
 
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
+            var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+            bool[] tightMask = FastBitmapUtil.CropMask(dlgMask, rw, tightLocal);
+
             snap.HasDialogue = true;
-            snap.DialogueRoi = dlgRect;
-            snap.DialogueWhiteCount = dlgCnt + (snap.SpeakerText == null ? spkCnt : 0);
-            snap.DialogueSignature = spkSig + "|" + FastBitmapUtil.GridSig(dlgMask, rw, rh, 48, 10);
-            edits.Add(new KeyValuePair<Rectangle, bool[]>(dlgRect, dlgMask));
+            snap.DialogueRoi = tightRoi;
+            snap.DialogueWhiteCount = cleanCnt;
+            snap.DialogueSignature = spkSig + "|" + FastBitmapUtil.StableGridSig(dlgMask, rw, rh, 32, 6);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
         }
 
         private static bool IsChoiceBgPx(byte[] buf, int stride, int x, int y, int darkMax)
@@ -286,7 +291,7 @@ namespace GameTranslator
                 if (maxTr < 6 || trRows < 3) continue;
 
                 rects.Add(rect);
-                sigParts.Add(string.Format("{0}:{1}", bandTop * 100 / H, (bandBot - bandTop) * 100 / H));
+                sigParts.Add(string.Format("{0}:{1}", bandTop * 50 / H, (bandBot - bandTop) * 50 / H));
                 edits.Add(new KeyValuePair<Rectangle, bool[]>(rect, mask));
             }
 

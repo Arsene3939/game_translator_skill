@@ -93,7 +93,7 @@ namespace GameTranslator
             int maxS = (int)p.Cfg("text_max_sat", 58);
             int darkNb = (int)p.Cfg("text_edge_dark_max", 118);
             int dlgCnt;
-            bool[] dlgMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, minL, maxS, darkNb, rad), out dlgCnt);
+            bool[] dlgMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, dlgRect, minL, maxS, darkNb, rad, out dlgCnt);
 
             int rw = dlgRect.Width, rh = dlgRect.Height;
             double area = Math.Max(1.0, (rw * rh) / 4.0);
@@ -142,21 +142,25 @@ namespace GameTranslator
                 if (edgCov < 0.0055 || maxRowTrans < 45 || cCov < 0.005 || cCov <= lCov || cCov <= rCov) return;
             }
 
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
+            var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+
             snap.HasDialogue = true;
-            snap.DialogueRoi = dlgRect;
+            snap.DialogueRoi = tightRoi;
             snap.SpeakerText = "";
-            snap.DialogueWhiteCount = dlgCnt;
-            snap.DialogueSignature = "N|" + FastBitmapUtil.GridSig(dlgMask, rw, rh, 48, 10);
-            // Include warm gold/beige inline speaker text (e.g. "話者: 台詞") in the written OCR mask
+            snap.DialogueWhiteCount = cleanCnt;
+            snap.DialogueSignature = "N|" + FastBitmapUtil.StableGridSig(dlgMask, rw, rh, 32, 6);
+            // Include warm gold/beige inline speaker text (e.g. "話者: 台詞") inside the tight OCR crop
             int ocrCnt;
-            bool[] ocrMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => {
+            bool[] ocrMask = FastBitmapUtil.BuildMask(tightRoi, (x, y) => {
                 if (dlgMask[(y - dlgRect.Top) * rw + (x - dlgRect.Left)]) return true;
                 int idx = y * stride + x * 4;
                 int b = buf[idx], g = buf[idx + 1], r = buf[idx + 2];
                 int l = (r * 77 + g * 150 + b * 29) >> 8;
                 return r >= 165 && g >= 125 && (r - b) >= 28 && l >= 135 && FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 135, 140, darkNb, rad);
             }, out ocrCnt);
-            edits.Add(new KeyValuePair<Rectangle, bool[]>(dlgRect, ocrMask));
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, ocrMask));
         }
 
         private static void DetectDarkTutorial(byte[] buf, int stride, int W, int H, GameProfile p,
@@ -181,7 +185,7 @@ namespace GameTranslator
 
             int rad = Math.Max(2, (int)Math.Round(H / 260.0));
             int cnt;
-            bool[] mask = FastBitmapUtil.BuildMask(roi, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 178, 58, 110, rad), out cnt);
+            bool[] mask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, roi, 178, 58, 110, rad, out cnt);
             double cov = cnt / Math.Max(1.0, (roi.Width * roi.Height) / 4.0);
             if (cov < p.Cfg("tutorial_min_cov", 0.0005) || cov > 0.18) return;
 
@@ -309,7 +313,7 @@ namespace GameTranslator
                 if (maxTr < 10 || trRows < 5) continue;
 
                 rects.Add(rect);
-                sigParts.Add(string.Format("{0}:{1}", bandTop * 100 / H, (bandBot - bandTop) * 100 / H));
+                sigParts.Add(string.Format("{0}:{1}", bandTop * 50 / H, (bandBot - bandTop) * 50 / H));
                 edits.Add(new KeyValuePair<Rectangle, bool[]>(rect, mask));
             }
 

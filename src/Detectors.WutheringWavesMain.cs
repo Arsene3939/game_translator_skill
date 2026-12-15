@@ -227,7 +227,7 @@ namespace GameTranslator
             int maxS = (int)p.Cfg("text_max_sat", 60);
             int darkNb = (int)p.Cfg("text_edge_dark_max", 125);
             int dlgCnt;
-            bool[] dlgMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, minL, maxS, darkNb, rad), out dlgCnt);
+            bool[] dlgMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, dlgRect, minL, maxS, darkNb, rad, out dlgCnt);
 
             // Count horizontal stroke transitions in dialogue mask to reject flat glow/UI noise
             int transRows = 0, maxRowTrans = 0;
@@ -260,15 +260,20 @@ namespace GameTranslator
             int spkCnt;
             bool[] spkMask = FastBitmapUtil.BuildMask(spkRect, (x, y) => IsGoldSpeakerPx(buf, stride, x, y), out spkCnt);
 
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
+            var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+            bool[] tightMask = FastBitmapUtil.CropMask(dlgMask, rw, tightLocal);
+
             snap.HasDialogue = true;
             snap.SpeakerRoi = spkRect;
-            snap.DialogueRoi = dlgRect;
-            snap.DialogueWhiteCount = spkCnt + dlgCnt;
-            string spkSig = FastBitmapUtil.GridSig(spkMask, spkRect.Width, spkRect.Height, 16, 3);
-            string dlgSig = FastBitmapUtil.GridSig(dlgMask, dlgRect.Width, dlgRect.Height, 48, 10);
+            snap.DialogueRoi = tightRoi;
+            snap.DialogueWhiteCount = cleanCnt;
+            string spkSig = FastBitmapUtil.StableGridSig(spkMask, spkRect.Width, spkRect.Height, 8, 1);
+            string dlgSig = FastBitmapUtil.StableGridSig(dlgMask, rw, rh, 32, 6);
             snap.DialogueSignature = spkSig + "|" + dlgSig;
             edits.Add(new KeyValuePair<Rectangle, bool[]>(spkRect, spkMask));
-            edits.Add(new KeyValuePair<Rectangle, bool[]>(dlgRect, dlgMask));
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
         }
 
         private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,
@@ -379,7 +384,7 @@ namespace GameTranslator
                 if (maxTr < 6 || trRows < 3) continue;
 
                 rects.Add(rect);
-                sigParts.Add(string.Format("{0}:{1}", bandTop * 100 / H, (bandBot - bandTop) * 100 / H));
+                sigParts.Add(string.Format("{0}:{1}", bandTop * 50 / H, (bandBot - bandTop) * 50 / H));
                 edits.Add(new KeyValuePair<Rectangle, bool[]>(rect, mask));
             }
 

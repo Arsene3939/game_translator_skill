@@ -210,7 +210,7 @@ namespace GameTranslator
             int maxS = (int)p.Cfg("text_max_sat", 52);
             int darkNb = (int)p.Cfg("text_edge_dark_max", 125);
             int dlgCnt;
-            bool[] dlgMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, minL, maxS, darkNb, rad), out dlgCnt);
+            bool[] dlgMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, dlgRect, minL, maxS, darkNb, rad, out dlgCnt);
 
             int rw = dlgRect.Width, rh = dlgRect.Height;
             double area = Math.Max(1.0, (rw * rh) / 4.0);
@@ -242,7 +242,7 @@ namespace GameTranslator
             {
                 bool[] spkMask = FastBitmapUtil.BuildMask(foundSpk, (x, y) => IsGenshinGold(buf, stride, x, y), out spkCnt);
                 snap.SpeakerRoi = foundSpk;
-                spkSig = FastBitmapUtil.GridSig(spkMask, foundSpk.Width, foundSpk.Height, 16, 3);
+                spkSig = FastBitmapUtil.StableGridSig(spkMask, foundSpk.Width, foundSpk.Height, 8, 1);
                 edits.Add(new KeyValuePair<Rectangle, bool[]>(foundSpk, spkMask));
             }
             else
@@ -250,11 +250,16 @@ namespace GameTranslator
                 snap.SpeakerText = "";
             }
 
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
+            var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+            bool[] tightMask = FastBitmapUtil.CropMask(dlgMask, rw, tightLocal);
+
             snap.HasDialogue = true;
-            snap.DialogueRoi = dlgRect;
-            snap.DialogueWhiteCount = dlgCnt + spkCnt;
-            snap.DialogueSignature = spkSig + "|" + FastBitmapUtil.GridSig(dlgMask, rw, rh, 48, 10);
-            edits.Add(new KeyValuePair<Rectangle, bool[]>(dlgRect, dlgMask));
+            snap.DialogueRoi = tightRoi;
+            snap.DialogueWhiteCount = cleanCnt;
+            snap.DialogueSignature = spkSig + "|" + FastBitmapUtil.StableGridSig(dlgMask, rw, rh, 32, 6);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
         }
 
         private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,
@@ -345,7 +350,7 @@ namespace GameTranslator
 
                 var rect = Rectangle.FromLTRB(cropX0, bandTop, cropX1, bandBot);
                 int tCnt;
-                bool[] mask = FastBitmapUtil.BuildMask(rect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 175, 58, 138, rad), out tCnt);
+                bool[] mask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, rect, 175, 58, 138, rad, out tCnt);
 
                 int trRows = 0, maxTr = 0;
                 for (int yy = 0; yy < rect.Height; yy++)
@@ -362,7 +367,7 @@ namespace GameTranslator
                 if (maxTr < 8 || trRows < 4) continue;
 
                 rects.Add(rect);
-                sigParts.Add(string.Format("{0}:{1}", bandTop * 100 / H, (bandBot - bandTop) * 100 / H));
+                sigParts.Add(string.Format("{0}:{1}", bandTop * 50 / H, (bandBot - bandTop) * 50 / H));
                 candEdits.Add(new KeyValuePair<Rectangle, bool[]>(rect, mask));
             }
 

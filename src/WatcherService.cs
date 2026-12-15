@@ -39,6 +39,8 @@ namespace GameTranslator
         private string _lastDlgSig = "";
         private string _pendingDlgSig = "";
         private long _pendingDlgSinceMs;
+        private int _pendingDlgWhiteCount;
+        private int _lastDlgWhiteCount;
         private string _lastEmittedDlgKey = "";
         private string _lastEmittedDlgSig = "";
 
@@ -230,7 +232,7 @@ namespace GameTranslator
                     Thread.Sleep(400);
                 }
 
-                Thread.Sleep(Math.Max(80, _profile.poll_ms));
+                Thread.Sleep(Math.Max(50, _profile.poll_ms));
             }
             _wgc.Dispose();
         }
@@ -249,9 +251,20 @@ namespace GameTranslator
                 return;
             }
 
-            if (snap.DialogueSignature != _lastDlgSig)
+            double jitterTol = _profile.Cfg("sig_jitter_tol", 0.0);
+            bool sameAsLastSig = (snap.DialogueSignature == _lastDlgSig)
+                || (jitterTol > 0 && !string.IsNullOrEmpty(_lastDlgSig)
+                    && SignaturesEffectivelyEqual(_lastDlgSig, snap.DialogueSignature, jitterTol)
+                    && Math.Abs(snap.DialogueWhiteCount - _lastDlgWhiteCount) <= Math.Max(30, (int)(_lastDlgWhiteCount * 0.06)));
+
+            if (!sameAsLastSig)
             {
-                if (snap.DialogueSignature != _pendingDlgSig)
+                bool sameAsPending = (snap.DialogueSignature == _pendingDlgSig)
+                    || (jitterTol > 0 && !string.IsNullOrEmpty(_pendingDlgSig)
+                        && SignaturesEffectivelyEqual(_pendingDlgSig, snap.DialogueSignature, jitterTol)
+                        && snap.DialogueWhiteCount <= _pendingDlgWhiteCount + Math.Max(20, (int)(_pendingDlgWhiteCount * 0.04)));
+
+                if (!sameAsPending)
                 {
                     // Notify overlay immediately when dialogue body signature shifts noticeably so stale translation hides fast
                     if (!string.IsNullOrEmpty(_lastDlgSig) && BodySignatureChangedSignificantly(_lastDlgSig, snap.DialogueSignature))
@@ -260,6 +273,7 @@ namespace GameTranslator
                         if (ph != null) ph(true);
                     }
                     _pendingDlgSig = snap.DialogueSignature;
+                    _pendingDlgWhiteCount = snap.DialogueWhiteCount;
                     _pendingDlgSinceMs = nowMs;
                 }
                 else if (nowMs - _pendingDlgSinceMs >= _profile.settle_ms)
@@ -267,6 +281,38 @@ namespace GameTranslator
                     RunDialogueOcr(frame, snap, false);
                 }
             }
+        }
+
+        private static bool SignaturesEffectivelyEqual(string prevSig, string curSig, double bodyMaxDiff)
+        {
+            if (prevSig == curSig) return true;
+            if (string.IsNullOrEmpty(prevSig) || string.IsNullOrEmpty(curSig)) return false;
+            int c1 = prevSig.IndexOf(':');
+            int c2 = curSig.IndexOf(':');
+            if ((c1 >= 0) != (c2 >= 0)) return false;
+            if (c1 >= 0 && prevSig.Substring(0, c1) != curSig.Substring(0, c2)) return false;
+
+            int p1 = prevSig.IndexOf('|');
+            int p2 = curSig.IndexOf('|');
+            if (p1 < 0 || p2 < 0) return false;
+
+            string spk1 = prevSig.Substring(c1 >= 0 ? c1 + 1 : 0, p1 - (c1 >= 0 ? c1 + 1 : 0));
+            string spk2 = curSig.Substring(c2 >= 0 ? c2 + 1 : 0, p2 - (c2 >= 0 ? c2 + 1 : 0));
+            if ((spk1 == "N") != (spk2 == "N")) return false;
+            if (spk1 != spk2)
+            {
+                if (spk1.Length != spk2.Length || spk1.Length == 0) return false;
+                int sDiff = 0;
+                for (int i = 0; i < spk1.Length; i++) if (spk1[i] != spk2[i]) sDiff++;
+                if ((double)sDiff / spk1.Length > 0.25) return false;
+            }
+
+            string b1 = prevSig.Substring(p1 + 1);
+            string b2 = curSig.Substring(p2 + 1);
+            if (b1.Length != b2.Length || b1.Length == 0) return false;
+            int bDiff = 0;
+            for (int i = 0; i < b1.Length; i++) if (b1[i] != b2[i]) bDiff++;
+            return ((double)bDiff / b1.Length) <= bodyMaxDiff;
         }
 
         private static bool BodySignatureChangedSignificantly(string prevSig, string curSig, double threshold = 0.08)
@@ -293,6 +339,7 @@ namespace GameTranslator
         private void RunDialogueOcr(Bitmap frame, DetectionSnapshot snap, bool forced)
         {
             _lastDlgSig = snap.DialogueSignature;
+            _lastDlgWhiteCount = snap.DialogueWhiteCount;
             _pendingDlgSig = "";
 
             var client = new Rectangle(0, 0, frame.Width, frame.Height);
@@ -382,7 +429,7 @@ namespace GameTranslator
                     _pendingChoiceSig = snap.ChoicesSignature;
                     _pendingChoiceSinceMs = nowMs;
                 }
-                else if (nowMs - _pendingChoiceSinceMs >= Math.Max(160, _profile.settle_ms - 60))
+                else if (nowMs - _pendingChoiceSinceMs >= Math.Max(100, _profile.settle_ms - 20))
                 {
                     RunChoicesOcr(frame, snap, false, nowMs);
                 }

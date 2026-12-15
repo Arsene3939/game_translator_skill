@@ -11,8 +11,8 @@
   ],
   "source_lang": "ja",
   "target_lang": "zh-Hant-TW",
-  "poll_ms": 150,
-  "settle_ms": 300,
+  "poll_ms": 60,
+  "settle_ms": 110,
   "ocr_target_height": 380,
   "detector": "honkai_star_rail",
   "rois": {
@@ -74,6 +74,7 @@
     "choice_bg_x1": 0.93,
     "choice_crop_x1": 0.965,
     "choice_dark_max": 82,
-    "choice_max_count": 5
+    "choice_max_count": 5,
+    "sig_jitter_tol": 0.035
   }
 }
