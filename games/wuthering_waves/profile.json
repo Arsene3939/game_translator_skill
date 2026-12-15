@@ -75,7 +75,7 @@
     "choice_bg_x1": 0.81,
     "choice_crop_x1": 0.94,
     "choice_dark_max": 136,
-    "choice_max_half": 0.036,
+    "choice_max_half": 0.044,
     "choice_max_count": 5,
     "sig_jitter_tol": 0.055,
     "quest_enabled": 1,

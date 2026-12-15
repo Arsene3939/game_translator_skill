@@ -136,5 +136,11 @@
     "expect_dialogue": false,
     "expect_choices": 1,
     "note": "Single F-interact door prompt (辺庭に入る) with F keycap & diamond before hexagon icon"
+  },
+  {
+    "file": "24_live_choices_1_wrapped.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 1,
+    "note": "2-line wrapped story choice (誰も今汐の状況を知らないということ？) + bottom dialogue"
   }
 ]

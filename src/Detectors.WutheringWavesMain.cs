@@ -400,7 +400,7 @@ namespace GameTranslator
                     if (isW)
                     {
                         if (firstX < 0) firstX = x;
-                        if (x - firstX > maxIconW) break;
+                        if (x - firstX > maxIconW) { wCnt = 0; break; }
                         wCnt++; lastX = x; gapX = 0;
                     }
                     else if (firstX >= 0)
@@ -425,6 +425,11 @@ namespace GameTranslator
             int minIconH = Math.Max(6, (int)(H * 0.013));
             int maxIconH = Math.Max(minIconH + 8, (int)(H * 0.055));
             int rad = Math.Max(2, (int)Math.Round(H / 270.0));
+
+            // First collect candidate icon bands; if two bands sit inside the same pill (center spacing < 0.055H,
+            // e.g. top line of a 2-line wrapped choice vs the vertically centered speech-bubble icon), keep the leftmost one.
+            var bands = new List<int[]>(); // { s, e, maxR }
+            int minPillSpacing = (int)(H * 0.055);
             int i = 0;
             while (i < nRows)
             {
@@ -450,13 +455,30 @@ namespace GameTranslator
                 int ih = e - s + 1;
                 if (ih < minIconH || ih > maxIconH) continue;
 
+                int curCy = (s + e) / 2;
+                if (bands.Count > 0)
+                {
+                    var prev = bands[bands.Count - 1];
+                    int prevCy = (prev[0] + prev[1]) / 2;
+                    if (curCy - prevCy < minPillSpacing)
+                    {
+                        if (maxR < prev[2]) bands[bands.Count - 1] = new[] { s, e, maxR };
+                        continue;
+                    }
+                }
+                bands.Add(new[] { s, e, maxR });
+            }
+
+            foreach (var band in bands)
+            {
+                int s = band[0], e = band[1], maxR = band[2];
                 int cy = (s + e) / 2;
-                int maxHalf = (int)(H * p.Cfg("choice_max_half", 0.036));
+                int maxHalf = (int)(H * p.Cfg("choice_max_half", 0.044));
                 int topR = s, botR = e;
                 while (topR > 0 && cy - topR < maxHalf && isPillRow[topR - 1]) topR--;
                 while (botR < nRows - 1 && botR - cy < maxHalf && isPillRow[botR + 1]) botR++;
-                int bandTop = y0 + Math.Max(topR, s - (int)(H * 0.018));
-                int bandBot = y0 + Math.Min(botR, e + (int)(H * 0.024)) + 1;
+                int bandTop = y0 + Math.Max(topR, s - (int)(H * 0.030));
+                int bandBot = y0 + Math.Min(botR, e + (int)(H * 0.034)) + 1;
 
                 if (rects.Count > 0 && bandTop < rects[rects.Count - 1].Bottom + 2)
                     bandTop = rects[rects.Count - 1].Bottom + 2;
