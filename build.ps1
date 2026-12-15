@@ -15,6 +15,8 @@ $sources = @(
   (Join-Path $srcDir 'WindowCaptureService.cs'),
   (Join-Path $srcDir 'Models.cs'),
   (Join-Path $srcDir 'DirectLlmClient.cs'),
+  (Join-Path $srcDir 'OneOcrProvider.cs'),
+  (Join-Path $srcDir 'RapidOcrProvider.cs'),
   (Join-Path $srcDir 'OcrEngineService.cs'),
   (Join-Path $srcDir 'Detectors.cs'),
   (Join-Path $srcDir 'Detectors.WutheringWaves.cs'),

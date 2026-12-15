@@ -49,6 +49,9 @@ namespace GameTranslator
         private string _gameName;
         private string _glossaryExtends;
         private string _status = "starting";
+        private string _ocrEngine = "windows_ocr";
+        private bool _ocrFallback;
+        private string _ocrFallbackReason = "";
         private GlossaryFile _glossary = new GlossaryFile();
         private DateTime _glossaryMtime = DateTime.MinValue;
         private DateTime _baseGlossaryMtime = DateTime.MinValue;
@@ -555,6 +558,21 @@ namespace GameTranslator
             }
         }
 
+        public void SetOcrInfo(string engine, bool isFallback, string reason)
+        {
+            lock (_lock)
+            {
+                _ocrEngine = string.IsNullOrEmpty(engine) ? "windows_ocr" : engine;
+                _ocrFallback = isFallback;
+                _ocrFallbackReason = reason ?? "";
+                SaveCurrentStateLocked();
+            }
+            if (isFallback)
+                Log(string.Format("OCR [FALLBACK] engine={0} reason={1}", _ocrEngine, _ocrFallbackReason));
+            else
+                Log(string.Format("OCR active engine={0}", _ocrEngine));
+        }
+
         public void SetGame(string gameId, string gameName, string glossaryExtends = "")
         {
             bool gameChanged;
@@ -780,6 +798,9 @@ namespace GameTranslator
                     image_path = imagePath ?? "",
                     note = note ?? "",
                     question = question ?? "",
+                    ocr_engine = _ocrEngine,
+                    ocr_fallback = _ocrFallback,
+                    ocr_fallback_reason = _ocrFallbackReason,
                     matched_terms = matched,
                     recent_context = BuildRecentContextLocked(8)
                 };
@@ -898,6 +919,9 @@ namespace GameTranslator
                     image_path = entry.image_path ?? "",
                     note = "on_demand_translate",
                     question = "",
+                    ocr_engine = _ocrEngine,
+                    ocr_fallback = _ocrFallback,
+                    ocr_fallback_reason = _ocrFallbackReason,
                     matched_terms = matched,
                     recent_context = ctx
                 };
@@ -1145,6 +1169,9 @@ namespace GameTranslator
                 status = _status,
                 backend_id = _activeBackend != null ? _activeBackend.id : "subagent_lite",
                 backend_label = _activeBackend != null ? _activeBackend.label : "Agent · 輕量",
+                ocr_engine = _ocrEngine,
+                ocr_fallback = _ocrFallback,
+                ocr_fallback_reason = _ocrFallbackReason,
                 history_file = HistoryPath ?? "",
                 history_name = HistoryName ?? "",
                 updated_at = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz"),

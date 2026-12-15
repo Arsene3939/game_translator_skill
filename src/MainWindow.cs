@@ -32,6 +32,8 @@ namespace GameTranslator
         private TextBlock _gameBadge;
         private TextBlock _statusBadge;
         private Border _statusPill;
+        private TextBlock _ocrBadge;
+        private Border _ocrPill;
         private Button _pauseBtn;
         private Button _topmostBtn;
         private ComboBox _backendCombo;
@@ -154,6 +156,7 @@ namespace GameTranslator
             _store.CommandReceived += delegate(ControlCommand c) { Dispatcher.BeginInvoke(new Action(delegate { OnCommandReceived(c); })); };
             _store.BackendError += delegate(string err) { Dispatcher.BeginInvoke(new Action(delegate { _eventIdText.Text = "⚠ " + err; })); };
             _store.ArchiveListChanged += delegate { Dispatcher.BeginInvoke(new Action(delegate { RefreshArchiveDropdown(); })); };
+            _ocr.BackendChanged += delegate(string eng, bool fb, string reason) { Dispatcher.BeginInvoke(new Action(delegate { UpdateOcrBadgeUi(); })); };
         }
 
         private void BuildUi()
@@ -190,8 +193,22 @@ namespace GameTranslator
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = _statusBadge
             };
+            _ocrBadge = new TextBlock { Text = "OCR: " + _ocr.ActiveBackendLabel, FontSize = 11, Foreground = AccentGreen };
+            _ocrPill = new Border
+            {
+                Background = BrushHex(0x0F, 0x29, 0x22),
+                BorderBrush = BrushHex(0x1E, 0x5C, 0x45),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _ocrBadge
+            };
+            UpdateOcrBadgeUi();
             leftInfo.Children.Add(_gameBadge);
             leftInfo.Children.Add(_statusPill);
+            leftInfo.Children.Add(_ocrPill);
             DockPanel.SetDock(leftInfo, Dock.Left);
             topBar.Children.Add(leftInfo);
 
@@ -1451,6 +1468,29 @@ namespace GameTranslator
             try { if (_overlay != null) _overlay.Close(); } catch { }
             _watcher.Stop();
             _store.Dispose();
+        }
+
+        private void UpdateOcrBadgeUi()
+        {
+            if (_ocrBadge == null || _ocrPill == null || _ocr == null) return;
+            if (_ocr.IsFallback)
+            {
+                _ocrBadge.Text = "⚠ OCR: " + _ocr.ActiveBackendLabel + " (Fallback)";
+                _ocrBadge.Foreground = AccentAmber;
+                _ocrPill.Background = BrushHex(0x2B, 0x22, 0x11);
+                _ocrPill.BorderBrush = BrushHex(0x6B, 0x50, 0x1B);
+                _ocrPill.ToolTip = string.IsNullOrEmpty(_ocr.FallbackReason)
+                    ? "OneOCR 不可用，目前已自動降級至備援引擎"
+                    : _ocr.FallbackReason;
+            }
+            else
+            {
+                _ocrBadge.Text = "OCR: " + _ocr.ActiveBackendLabel;
+                _ocrBadge.Foreground = AccentGreen;
+                _ocrPill.Background = BrushHex(0x0F, 0x29, 0x22);
+                _ocrPill.BorderBrush = BrushHex(0x1E, 0x5C, 0x45);
+                _ocrPill.ToolTip = "本機 OneOCR 神經網路引擎辨識中";
+            }
         }
 
         private void UpdateStatusUi(string status)
