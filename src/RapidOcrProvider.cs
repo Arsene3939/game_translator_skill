@@ -24,17 +24,17 @@ namespace GameTranslator
 
         private class WorkerHandshake
         {
-            public bool ready;
-            public string error;
+            public bool ready { get; set; }
+            public string error { get; set; }
         }
 
         private class WorkerReply
         {
-            public List<string> lines;
-            public string error;
+            public List<string> lines { get; set; }
+            public string error { get; set; }
         }
 
-        public static RapidOcrProvider TryCreate(string rootDir, out string failReason)
+        public static RapidOcrProvider TryCreate(string rootDir, string langTag, out string failReason)
         {
             failReason = "";
             string scriptPath = Path.Combine(rootDir ?? "", "tools", "rapidocr_worker.py");

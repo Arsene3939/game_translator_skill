@@ -1,36 +1,116 @@
 #!/usr/bin/env python3
 """
-Persistent local open-source neural OCR worker (RapidOCR / PP-OCRv4 ONNX) for GameTranslator.
+Persistent local open-source neural OCR worker (RapidOCR / PP-OCR ONNX).
+Prefers the multi-language `rapidocr` package (supporting Japanese, Traditional/Simplified
+Chinese, English, Korean via LangRec) and falls back to `rapidocr_onnxruntime` if needed.
+
 Protocol (UTF-8 JSON lines over stdin/stdout):
-  Startup -> stdout: {"ready": true, "engine": "rapidocr"}  (or {"ready": false, "error": "..."})
-  Request -> stdin : {"png_b64": "<base64 PNG>"}
-  Reply   -> stdout: {"lines": ["..."]}  (or {"lines": [], "error": "..."})
+  Startup -> stdout: {"ready": true, "engine": "rapidocr", "lang": "ja"}
+                     or {"ready": false, "error": "..."}
+  Request -> stdin : {"path": "<abs_image_path>"}   (or {"cmd": "quit"})
+  Reply   -> stdout: {"lines": ["line1", ...]}      or {"error": "..."}
 """
-import base64
-import io
+
+import argparse
 import json
 import sys
 
-def emit(obj):
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+
+def _init_engine(lang_tag: str):
+    lang = (lang_tag or "ja").strip().lower()
+    # 1) Prefer modern `rapidocr` package (multi-language PP-OCR ONNX)
+    try:
+        from rapidocr import RapidOCR, LangRec  # type: ignore
+
+        lang_map = {
+            "ja": LangRec.JAPAN,
+            "jp": LangRec.JAPAN,
+            "zh-hant": LangRec.CHINESE_CHT,
+            "zh-tw": LangRec.CHINESE_CHT,
+            "zh-hk": LangRec.CHINESE_CHT,
+            "zh": LangRec.CH,
+            "en": LangRec.EN,
+            "ko": LangRec.KOREAN,
+        }
+        rec_lang = LangRec.JAPAN
+        for prefix, val in lang_map.items():
+            if lang == prefix or lang.startswith(prefix + "-"):
+                rec_lang = val
+                break
+
+        engine = RapidOCR(params={"Rec.lang_type": rec_lang, "Global.use_cls": False})
+        return ("rapidocr", engine)
+    except Exception as e_new:
+        # 2) Fallback to legacy `rapidocr_onnxruntime` (Chinese/English model)
+        try:
+            from rapidocr_onnxruntime import RapidOCR as LegacyRapidOCR  # type: ignore
+
+            engine = LegacyRapidOCR(use_cls=False)
+            return ("rapidocr_onnxruntime", engine)
+        except Exception as e_old:
+            raise RuntimeError(
+                f"RapidOCR 套件未安裝（請執行 pip install rapidocr onnxruntime pillow）：{e_new} / {e_old}"
+            )
+
+
+def _run_ocr(kind: str, engine, path: str):
+    if kind == "rapidocr":
+        res = engine(path)
+        if not res or not getattr(res, "txts", None):
+            return []
+        txts = list(res.txts)
+        boxes = getattr(res, "boxes", None)
+        if boxes is not None and len(boxes) == len(txts):
+            items = []
+            for box, txt in zip(boxes, txts):
+                t = (txt or "").strip()
+                if not t:
+                    continue
+                ys = [pt[1] for pt in box]
+                xs = [pt[0] for pt in box]
+                items.append((sum(ys) / len(ys), min(xs), t))
+            items.sort(key=lambda it: (round(it[0] / 12.0), it[1]))
+            return [it[2] for it in items]
+        return [t.strip() for t in txts if t and t.strip()]
+
+    # Legacy rapidocr_onnxruntime
+    res, _ = engine(path)
+    if not res:
+        return []
+    items = []
+    for entry in res:
+        box, txt = entry[0], entry[1]
+        t = (txt or "").strip()
+        if not t:
+            continue
+        ys = [pt[1] for pt in box]
+        xs = [pt[0] for pt in box]
+        items.append((sum(ys) / len(ys), min(xs), t))
+    items.sort(key=lambda it: (round(it[0] / 12.0), it[1]))
+    return [it[2] for it in items]
+
 
 def main():
-    try:
-        from rapidocr_onnxruntime import RapidOCR
-        import numpy as np
-        from PIL import Image
-    except Exception as e:
-        emit({"ready": False, "error": f"import failed: {e}"})
-        return 1
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lang", default="ja", help="Language tag (ja, zh-Hant, zh, en, ko)")
+    args = parser.parse_args()
 
     try:
-        engine = RapidOCR()
-    except Exception as e:
-        emit({"ready": False, "error": f"RapidOCR init failed: {e}"})
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+        sys.stdin.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+    try:
+        kind, engine = _init_engine(args.lang)
+    except Exception as exc:
+        print(json.dumps({"ready": False, "error": str(exc)}, ensure_ascii=False), flush=True)
         return 1
 
-    emit({"ready": True, "engine": "rapidocr"})
+    print(
+        json.dumps({"ready": True, "engine": kind, "lang": args.lang}, ensure_ascii=False),
+        flush=True,
+    )
 
     for raw in sys.stdin:
         raw = raw.strip()
@@ -38,32 +118,26 @@ def main():
             continue
         try:
             req = json.loads(raw)
-            if req.get("cmd") == "quit":
-                break
-            b64 = req.get("png_b64", "")
-            if not b64:
-                emit({"lines": []})
-                continue
-            img_bytes = base64.b64decode(b64)
-            img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-            arr = np.array(img)
-            result, _ = engine(arr)
-            lines = []
-            if result:
-                # Sort top-to-bottom, left-to-right by box center y/x
-                def sort_key(item):
-                    box = item[0]
-                    ys = [pt[1] for pt in box]
-                    xs = [pt[0] for pt in box]
-                    return (int(min(ys) // 12), min(xs))
-                for item in sorted(result, key=sort_key):
-                    txt = str(item[1]).strip()
-                    if txt:
-                        lines.append(txt)
-            emit({"lines": lines})
-        except Exception as e:
-            emit({"lines": [], "error": str(e)})
+        except Exception as exc:
+            print(json.dumps({"error": f"bad json: {exc}"}, ensure_ascii=False), flush=True)
+            continue
+
+        if req.get("cmd") == "quit":
+            break
+
+        path = req.get("path", "")
+        if not path:
+            print(json.dumps({"lines": []}, ensure_ascii=False), flush=True)
+            continue
+
+        try:
+            lines = _run_ocr(kind, engine, path)
+            print(json.dumps({"lines": lines}, ensure_ascii=False), flush=True)
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False), flush=True)
+
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

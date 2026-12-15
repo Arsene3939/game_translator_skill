@@ -19,6 +19,8 @@ namespace GameTranslator
         public Rectangle SpeakerRoi;
         // Non-null = use this speaker instead of OCR'ing a speaker ROI ("" = no speaker, e.g. narration).
         public string SpeakerText;
+        // Optional binary masks deferred for legacy Windows.Media.Ocr fallback only (skipped by OneOCR/RapidOCR).
+        public List<KeyValuePair<Rectangle, bool[]>> BinarizeMasks;
 
         public DetectionSnapshot()
         {

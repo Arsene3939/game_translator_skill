@@ -336,8 +336,18 @@ namespace GameTranslator
             return ((double)diff / a.Length) >= threshold;
         }
 
+        private void ApplyLegacyBinarizeIfNeeded(Bitmap frame, DetectionSnapshot snap)
+        {
+            if (_ocr.PrefersRawImage || snap == null || snap.BinarizeMasks == null || snap.BinarizeMasks.Count == 0)
+                return;
+            foreach (var e in snap.BinarizeMasks)
+                FastBitmapUtil.WriteMask(frame, e.Key, e.Value);
+            snap.BinarizeMasks.Clear();
+        }
+
         private void RunDialogueOcr(Bitmap frame, DetectionSnapshot snap, bool forced)
         {
+            ApplyLegacyBinarizeIfNeeded(frame, snap);
             _lastDlgSig = snap.DialogueSignature;
             _lastDlgWhiteCount = snap.DialogueWhiteCount;
             _pendingDlgSig = "";

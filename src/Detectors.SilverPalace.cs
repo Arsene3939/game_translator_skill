@@ -27,7 +27,7 @@ namespace GameTranslator
             // 1) Center black-screen narration
             if (p.Cfg("center_enabled", 1) >= 0.5 && DetectCenterNarration(buf, stride, W, H, p, snap, edits))
             {
-                foreach (var e in edits) FastBitmapUtil.WriteMask(frame, e.Key, e.Value);
+                snap.BinarizeMasks = edits;
                 return snap;
             }
 
@@ -42,7 +42,7 @@ namespace GameTranslator
             if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 1) < 0.5)
                 DetectChoices(buf, stride, W, H, p, snap, edits);
 
-            foreach (var e in edits) FastBitmapUtil.WriteMask(frame, e.Key, e.Value);
+            snap.BinarizeMasks = edits;
             return snap;
         }
 

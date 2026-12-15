@@ -29,6 +29,7 @@ namespace GameTranslator
         public string ActiveBackendLabel { get; private set; } // "OneOCR", "RapidOCR", "WinOCR"
         public bool IsFallback { get; private set; }
         public string FallbackReason { get; private set; }
+        public bool PrefersRawImage { get { return _oneOcr != null || _rapidOcr != null; } }
 
         public event Action<string, bool, string> BackendChanged;
 
@@ -61,7 +62,7 @@ namespace GameTranslator
             }
 
             string rapidErr;
-            _rapidOcr = RapidOcrProvider.TryCreate(_rootDir, out rapidErr);
+            _rapidOcr = RapidOcrProvider.TryCreate(_rootDir, _langTag, out rapidErr);
             if (_rapidOcr != null)
             {
                 SetBackend("rapidocr", "RapidOCR", true,
@@ -158,7 +159,7 @@ namespace GameTranslator
                     try { _oneOcr.Dispose(); } catch { }
                     _oneOcr = null;
                     string rapidErr;
-                    _rapidOcr = RapidOcrProvider.TryCreate(_rootDir, out rapidErr);
+                    _rapidOcr = RapidOcrProvider.TryCreate(_rootDir, _langTag, out rapidErr);
                     if (_rapidOcr != null)
                         SetBackend("rapidocr", "RapidOCR", true, "OneOCR 執行錯誤（" + ex.Message + "），已自動降級至 RapidOCR");
                     else
