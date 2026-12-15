@@ -32,6 +32,8 @@ namespace GameTranslator
         private TextBlock _gameBadge;
         private TextBlock _statusBadge;
         private Border _statusPill;
+        private TextBlock _ocrBadge;
+        private Border _ocrPill;
         private Button _pauseBtn;
         private Button _topmostBtn;
         private ComboBox _backendCombo;
@@ -154,6 +156,7 @@ namespace GameTranslator
             _store.CommandReceived += delegate(ControlCommand c) { Dispatcher.BeginInvoke(new Action(delegate { OnCommandReceived(c); })); };
             _store.BackendError += delegate(string err) { Dispatcher.BeginInvoke(new Action(delegate { _eventIdText.Text = "⚠ " + err; })); };
             _store.ArchiveListChanged += delegate { Dispatcher.BeginInvoke(new Action(delegate { RefreshArchiveDropdown(); })); };
+            _ocr.BackendChanged += delegate(string eng, bool fb, string reason) { Dispatcher.BeginInvoke(new Action(delegate { UpdateOcrBadgeUi(); })); };
         }
 
         private void BuildUi()
@@ -190,8 +193,22 @@ namespace GameTranslator
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = _statusBadge
             };
+            _ocrBadge = new TextBlock { Text = "OCR: " + _ocr.ActiveBackendLabel, FontSize = 11, Foreground = AccentGreen };
+            _ocrPill = new Border
+            {
+                Background = BrushHex(0x0F, 0x29, 0x22),
+                BorderBrush = BrushHex(0x1E, 0x5C, 0x45),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _ocrBadge
+            };
+            UpdateOcrBadgeUi();
             leftInfo.Children.Add(_gameBadge);
             leftInfo.Children.Add(_statusPill);
+            leftInfo.Children.Add(_ocrPill);
             DockPanel.SetDock(leftInfo, Dock.Left);
             topBar.Children.Add(leftInfo);
 
@@ -1453,6 +1470,29 @@ namespace GameTranslator
             _store.Dispose();
         }
 
+        private void UpdateOcrBadgeUi()
+        {
+            if (_ocrBadge == null || _ocrPill == null || _ocr == null) return;
+            if (_ocr.IsFallback)
+            {
+                _ocrBadge.Text = "⚠ OCR: " + _ocr.ActiveBackendLabel + " (Fallback)";
+                _ocrBadge.Foreground = AccentAmber;
+                _ocrPill.Background = BrushHex(0x2B, 0x22, 0x11);
+                _ocrPill.BorderBrush = BrushHex(0x6B, 0x50, 0x1B);
+                _ocrPill.ToolTip = string.IsNullOrEmpty(_ocr.FallbackReason)
+                    ? "OneOCR 不可用，目前已自動降級至備援引擎"
+                    : _ocr.FallbackReason;
+            }
+            else
+            {
+                _ocrBadge.Text = "OCR: " + _ocr.ActiveBackendLabel;
+                _ocrBadge.Foreground = AccentGreen;
+                _ocrPill.Background = BrushHex(0x0F, 0x29, 0x22);
+                _ocrPill.BorderBrush = BrushHex(0x1E, 0x5C, 0x45);
+                _ocrPill.ToolTip = "本機 OneOCR 神經網路引擎辨識中";
+            }
+        }
+
         private void UpdateStatusUi(string status)
         {
             if (status == "monitoring")
@@ -1494,34 +1534,63 @@ namespace GameTranslator
 
         private void OnEventEmitted(OcrEvent ev, bool skipTranslation)
         {
-            if (!skipTranslation) UpdateStatusUi("translating");
+            var entry = _store.GetEntryById(ev.id);
+            bool isCacheHit = !skipTranslation && entry != null && (
+                (ev.type == "dialogue" && !string.IsNullOrWhiteSpace(entry.zh))
+                || (ev.type == "choices" && entry.choices_zh != null && entry.choices_zh.Count > 0));
+
+            if (!skipTranslation && !isCacheHit) UpdateStatusUi("translating");
+            else if (isCacheHit) UpdateStatusUi(_watcher.IsPaused ? "paused" : "monitoring");
+
             if (ev.type == "dialogue")
             {
                 _currentDialogueEventId = ev.id;
-                _speakerText.Text = string.IsNullOrEmpty(ev.speaker) ? "旁白" : ev.speaker;
-                _jpText.Text = ev.jp;
-                _jpText.Visibility = Visibility.Visible;
-                // Hide stale overlay text immediately once a new dialogue line is detected until the new translation arrives
-                if (_overlay != null) _overlay.ClearDialogue();
-                if (skipTranslation)
+                if (isCacheHit)
                 {
-                    _eventIdText.Text = string.Format("#{0} 僅記錄原文（點 ↻ 可單句翻譯）", ev.id);
-                    _zhText.Text = "（翻譯已暫停，僅記錄原文）";
-                    _zhText.Opacity = 0.65;
+                    _speakerText.Text = FormatSpeaker(entry.speaker, entry.speaker_zh);
+                    _eventIdText.Text = string.Format("#{0} · 快取", entry.id);
+                    _zhText.Text = entry.zh;
+                    _zhText.Opacity = 1.0;
+                    _jpText.Text = !string.IsNullOrWhiteSpace(entry.jp_fixed) ? entry.jp_fixed : entry.jp;
+                    _jpText.Visibility = Visibility.Visible;
+                    if (_overlay != null)
+                        _overlay.UpdateDialogue(!string.IsNullOrWhiteSpace(entry.speaker_zh) ? entry.speaker_zh : entry.speaker, entry.zh);
                 }
                 else
                 {
-                    _eventIdText.Text = string.Format("#{0} 翻譯中…", ev.id);
-                    _zhText.Opacity = 0.45;
+                    _speakerText.Text = string.IsNullOrEmpty(ev.speaker) ? "旁白" : ev.speaker;
+                    _jpText.Text = ev.jp;
+                    _jpText.Visibility = Visibility.Visible;
+                    // Hide stale overlay text immediately once a new dialogue line is detected until the new translation arrives
+                    if (_overlay != null) _overlay.ClearDialogue();
+                    if (skipTranslation)
+                    {
+                        _eventIdText.Text = string.Format("#{0} 僅記錄原文（點 ↻ 可單句翻譯）", ev.id);
+                        _zhText.Text = "（翻譯已暫停，僅記錄原文）";
+                        _zhText.Opacity = 0.65;
+                    }
+                    else
+                    {
+                        _eventIdText.Text = string.Format("#{0} 翻譯中…", ev.id);
+                        _zhText.Opacity = 0.45;
+                    }
                 }
-                AddOrUpdateBacklogRow(_store.GetEntryById(ev.id));
+                AddOrUpdateBacklogRow(entry);
             }
             else if (ev.type == "choices")
             {
                 _currentChoicesEventId = ev.id;
-                if (_overlay != null) _overlay.ClearChoices();
-                RenderChoices(ev.choices, null, !skipTranslation);
-                AddOrUpdateBacklogRow(_store.GetEntryById(ev.id));
+                if (isCacheHit)
+                {
+                    RenderChoices(entry.choices, entry.choices_zh, false);
+                    if (_overlay != null) _overlay.UpdateChoices(entry.choices_zh);
+                }
+                else
+                {
+                    if (_overlay != null) _overlay.ClearChoices();
+                    RenderChoices(ev.choices, null, !skipTranslation);
+                }
+                AddOrUpdateBacklogRow(entry);
             }
         }
 
