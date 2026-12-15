@@ -34,6 +34,10 @@ namespace GameTranslator
             // 2) Bottom inline dialogue / overworld / investigation / boss CG subtitle
             DetectBottomSubtitle(buf, stride, W, H, p, snap, edits);
 
+            // 2b) Bright-backdrop fallback (e.g. detective vision): anchored strictly on inline gold speaker prefix
+            if (!snap.HasDialogue && p.Cfg("bright_gold_fallback", 1) >= 0.5)
+                DetectInlineGoldSubtitle(buf, stride, W, H, p, snap, edits);
+
             // 3) Right-side choice pills (both with and without bottom dialogue)
             if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 0) < 0.5)
                 DetectChoices(buf, stride, W, H, p, snap, edits);
@@ -147,7 +151,7 @@ namespace GameTranslator
             }
 
             int cleanCnt;
-            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 2, out cleanCnt);
             var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
 
             // Expand tightRoi leftward if an inline gold/beige speaker prefix (e.g. "Arsene・探偵:") precedes the white text
@@ -194,6 +198,128 @@ namespace GameTranslator
                 return r >= 165 && g >= 125 && (r - b) >= 28 && l >= 135 && FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 135, 140, darkNb, rad);
             }, out ocrCnt);
             edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, ocrMask));
+        }
+
+
+        private static void DetectInlineGoldSubtitle(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            // Narrow fallback for bright scenes (e.g. detective-vision white floor) where normal avgLuma/activeRowFrac
+            // gates reject the frame: anchor strictly on an edged warm-gold inline speaker prefix ("Arsene・探偵:").
+            int sx0 = (int)(W * 0.17);
+            int sx1 = (int)(W * 0.52);
+            int sy0 = (int)(H * 0.805);
+            int sy1 = (int)(H * 0.870);
+            int rad = Math.Max(2, (int)Math.Round(H / 260.0));
+            int nRows = sy1 - sy0;
+            if (nRows <= 6) return;
+
+            var rowTrans = new int[nRows];
+            var rowMinX = new int[nRows];
+            var rowMaxX = new int[nRows];
+            for (int r = 0; r < nRows; r++)
+            {
+                int y = sy0 + r;
+                int tr = 0, lx = sx1, rx = sx0;
+                bool prev = false;
+                for (int x = sx0; x < sx1; x++)
+                {
+                    int idx = y * stride + x * 4;
+                    int b = buf[idx], g = buf[idx + 1], cr = buf[idx + 2];
+                    int l = (cr * 77 + g * 150 + b * 29) >> 8;
+                    bool isG = cr >= 180 && g >= 145 && (cr - b) >= 55 && (g - b) >= 30 && l >= 145
+                        && FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 145, 160, 125, rad);
+                    if (isG)
+                    {
+                        if (x < lx) lx = x;
+                        if (x > rx) rx = x;
+                    }
+                    if (isG != prev) { tr++; prev = isG; }
+                }
+                rowTrans[r] = tr;
+                rowMinX[r] = lx;
+                rowMaxX[r] = rx;
+            }
+
+            int minBandH = Math.Max(6, (int)(H * 0.010));
+            int maxBandH = Math.Max(minBandH + 8, (int)(H * 0.038));
+            int bestY0 = -1, bestY1 = -1, bestLx = sx1, bestRx = sx0, bestScore = 0;
+            int i = 0;
+            while (i < nRows)
+            {
+                if (rowTrans[i] < 6) { i++; continue; }
+                int s = i, e = i, gap = 0, maxT = 0, activeR = 0, score = 0;
+                int lx = sx1, rx = sx0;
+                while (i < nRows)
+                {
+                    if (rowTrans[i] >= 6)
+                    {
+                        gap = 0; e = i; activeR++; score += rowTrans[i];
+                        if (rowTrans[i] > maxT) maxT = rowTrans[i];
+                        if (rowMinX[i] < lx) lx = rowMinX[i];
+                        if (rowMaxX[i] > rx) rx = rowMaxX[i];
+                    }
+                    else
+                    {
+                        gap++;
+                        if (gap > Math.Max(2, H / 240)) break;
+                    }
+                    i++;
+                }
+                int bh = e - s + 1;
+                int bw = rx - lx;
+                if (bh < minBandH || bh > maxBandH) continue;
+                if (maxT < 16 || activeR < 8) continue;
+                if (bw < W * 0.02 || bw > W * 0.26) continue;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestY0 = sy0 + s;
+                    bestY1 = sy0 + e + 1;
+                    bestLx = lx;
+                    bestRx = rx;
+                }
+            }
+            if (bestY0 < 0) return;
+
+            // Verify edged white subtitle text follows immediately to the right of the gold speaker
+            int txtX0 = bestRx;
+            int txtX1 = (int)(W * p.Cfg("text_x1", 0.84));
+            int txtY0 = Math.Max(0, bestY0 - (int)(H * 0.008));
+            int txtY1 = Math.Min(H, bestY1 + (int)(H * 0.055));
+            var txtRect = Rectangle.FromLTRB(txtX0, txtY0, txtX1, txtY1);
+            int tCnt;
+            bool[] tMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, txtRect, 182, 58, 125, rad, out tCnt);
+            int maxTr = 0, trRows = 0;
+            for (int y = 0; y < txtRect.Height; y++)
+            {
+                int off = y * txtRect.Width;
+                int tr = 0; bool prev = false;
+                for (int x = 0; x < txtRect.Width; x++)
+                {
+                    bool v = tMask[off + x];
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if (tr > maxTr) maxTr = tr;
+                if (tr >= 6) trRows++;
+            }
+            if (maxTr < 8 || trRows < 5) return;
+
+            int padX = Math.Max(8, (int)(W * 0.010));
+            var fullRoi = Rectangle.FromLTRB(
+                Math.Max(0, bestLx - padX),
+                txtY0,
+                txtX1,
+                txtY1);
+            int fullCnt;
+            bool[] fullMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, fullRoi, 145, 160, 125, rad, out fullCnt);
+
+            snap.HasDialogue = true;
+            snap.DialogueRoi = fullRoi;
+            snap.SpeakerText = "";
+            snap.DialogueWhiteCount = tCnt;
+            snap.DialogueSignature = "gold:N|" + FastBitmapUtil.StableGridSig(tMask, txtRect.Width, txtRect.Height, 32, 6);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(fullRoi, fullMask));
         }
 
         private static void DetectDarkTutorial(byte[] buf, int stride, int W, int H, GameProfile p,

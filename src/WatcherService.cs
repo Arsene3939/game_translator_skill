@@ -265,7 +265,8 @@ namespace GameTranslator
             bool sameAsLastSig = (snap.DialogueSignature == _lastDlgSig)
                 || (jitterTol > 0 && !string.IsNullOrEmpty(_lastDlgSig)
                     && SignaturesEffectivelyEqual(_lastDlgSig, snap.DialogueSignature, jitterTol)
-                    && Math.Abs(snap.DialogueWhiteCount - _lastDlgWhiteCount) <= Math.Max(30, (int)(_lastDlgWhiteCount * 0.06)));
+                    && snap.DialogueWhiteCount <= _lastDlgWhiteCount + Math.Max(18, (int)(_lastDlgWhiteCount * 0.035))
+                    && snap.DialogueWhiteCount >= _lastDlgWhiteCount - Math.Max(30, (int)(_lastDlgWhiteCount * 0.06)));
 
             if (!sameAsLastSig)
             {
@@ -821,6 +822,14 @@ namespace GameTranslator
             if (a == b) return true;
             if (Math.Min(a.Length, b.Length) < 6)
                 return LevenshteinSim(a, b) >= Math.Max(0.85, threshold);
+
+            // Allow genuine typewriter / wrapped 2nd-line expansion (e.g. line 1 emitted, then short line 2 "1500℃だ。" appears)
+            if (b.Length >= a.Length + 3)
+            {
+                string bHead = b.Substring(0, a.Length);
+                if (LevenshteinSim(a, bHead) >= 0.80)
+                    return false;
+            }
 
             double dice, contain;
             BigramSimilarity(a, b, out dice, out contain);
