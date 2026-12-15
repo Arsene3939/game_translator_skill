@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+
+namespace GameTranslator
+{
+    // Silver Palace (白銀の城) Story, Overworld, Boss CG & Tutorial Detector.
+    // Supports:
+    //   1) Inline speaker + dialogue subtitles ("話者・肩書き: 台詞") over dark translucent bottom bar (y ~0.815..0.95).
+    //      SpeakerText is set to "" so OCR captures the full inline "話者: 台詞" without mid-line split.
+    //   2) Boss / cutscene subtitles at bottom.
+    //   3) Dark-backdrop tutorial / modal explanation screens (y ~0.70..0.88).
+    //   4) Black-screen centered narration & right-side choice pills.
+    // All coordinates are relative (0..1); tunables live in games/silver_palace/profile.json "detector_config".
+    public class SilverPalaceDetector : IGameDetector
+    {
+        public DetectionSnapshot Analyze(Bitmap frame, GameProfile p)
+        {
+            var snap = new DetectionSnapshot();
+            if (frame == null || frame.Width < 320 || frame.Height < 180) return snap;
+
+            int W = frame.Width, H = frame.Height;
+            int stride;
+            byte[] buf = FastBitmapUtil.ExtractBgraBytes(frame, out stride);
+            var edits = new List<KeyValuePair<Rectangle, bool[]>>();
+
+            // 1) Center black-screen narration
+            if (p.Cfg("center_enabled", 1) >= 0.5 && DetectCenterNarration(buf, stride, W, H, p, snap, edits))
+            {
+                foreach (var e in edits) FastBitmapUtil.WriteMask(frame, e.Key, e.Value);
+                return snap;
+            }
+
+            // 2) Bottom inline dialogue / overworld / investigation / boss CG subtitle
+            DetectBottomSubtitle(buf, stride, W, H, p, snap, edits);
+
+            // 3) Dark-backdrop tutorial / explanation modal (y ~0.70..0.87)
+            if (!snap.HasDialogue && p.Cfg("tutorial_enabled", 1) >= 0.5)
+                DetectDarkTutorial(buf, stride, W, H, p, snap, edits);
+
+            // 4) Right-side choice pills (when dialogue is active)
+            if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 1) < 0.5)
+                DetectChoices(buf, stride, W, H, p, snap, edits);
+
+            foreach (var e in edits) FastBitmapUtil.WriteMask(frame, e.Key, e.Value);
+            return snap;
+        }
+
+        private static bool DetectCenterNarration(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            int bgMaxL = (int)p.Cfg("center_bg_max_luma", 35);
+            double dTop = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.08), (int)(H * 0.08), (int)(W * 0.92), (int)(H * 0.24), bgMaxL);
+            double dBot = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.08), (int)(H * 0.78), (int)(W * 0.92), (int)(H * 0.92), bgMaxL);
+            double dLft = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.03), (int)(H * 0.24), (int)(W * 0.14), (int)(H * 0.78), bgMaxL);
+            double dRgt = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.86), (int)(H * 0.24), (int)(W * 0.97), (int)(H * 0.78), bgMaxL);
+            double outerDark = (dTop + dBot + dLft + dRgt) * 0.25;
+            if (outerDark < p.Cfg("center_dark_cov", 0.92)) return false;
+
+            int zx0 = (int)(W * p.Cfg("center_x0", 0.14));
+            int zx1 = (int)(W * p.Cfg("center_x1", 0.86));
+            int zy0 = (int)(H * p.Cfg("center_y0", 0.26));
+            int zy1 = (int)(H * p.Cfg("center_y1", 0.74));
+            var roi = Rectangle.FromLTRB(zx0, zy0, zx1, zy1);
+            int cnt;
+            bool[] mask = FastBitmapUtil.BuildMask(roi, (x, y) => FastBitmapUtil.Luma(buf, stride, x, y) >= 170 && FastBitmapUtil.Sat(buf, stride, x, y) <= 55, out cnt);
+            double cov = cnt / Math.Max(1.0, (roi.Width * roi.Height) / 4.0);
+            if (cov < 0.002 || cov > 0.20) return false;
+
+            snap.HasDialogue = true;
+            snap.DialogueRoi = roi;
+            snap.SpeakerText = "";
+            snap.DialogueWhiteCount = cnt;
+            snap.DialogueSignature = "center:N|" + FastBitmapUtil.GridSig(mask, roi.Width, roi.Height, 48, 10);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(roi, mask));
+            return true;
+        }
+
+        private static void DetectBottomSubtitle(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            int dx0 = (int)(W * p.Cfg("text_x0", 0.17));
+            int dx1 = (int)(W * p.Cfg("text_x1", 0.84));
+            int dy0 = (int)(H * p.Cfg("text_y0", 0.818));
+            int dy1 = (int)(H * p.Cfg("text_y1", 0.950));
+            var dlgRect = Rectangle.FromLTRB(dx0, dy0, dx1, dy1);
+
+            double avgLuma = FastBitmapUtil.SampleAvgLuma(buf, stride, W, H, dx0, dy0, dx1, dy1);
+            if (avgLuma > p.Cfg("bottom_max_avg_luma", 128)) return;
+
+            int rad = Math.Max(2, (int)Math.Round(H / 260.0));
+            int minL = (int)p.Cfg("text_min_luma", 182);
+            int maxS = (int)p.Cfg("text_max_sat", 58);
+            int darkNb = (int)p.Cfg("text_edge_dark_max", 118);
+            int dlgCnt;
+            bool[] dlgMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, minL, maxS, darkNb, rad), out dlgCnt);
+
+            int rw = dlgRect.Width, rh = dlgRect.Height;
+            double area = Math.Max(1.0, (rw * rh) / 4.0);
+            double edgCov = dlgCnt / area;
+            if (edgCov < p.Cfg("text_min_cov", 0.0024) || edgCov > p.Cfg("text_max_cov", 0.16)) return;
+
+            int activeRows = 0, transRows = 0, maxRowTrans = 0;
+            for (int y = 0; y < rh; y++)
+            {
+                int off = y * rw;
+                int wPx = 0, tr = 0;
+                bool prev = false;
+                for (int x = 0; x < rw; x++)
+                {
+                    bool v = dlgMask[off + x];
+                    if (v) wPx++;
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if ((double)wPx / Math.Max(1, rw) >= 0.008) activeRows++;
+                if (tr > maxRowTrans) maxRowTrans = tr;
+                if (tr >= 6) transRows++;
+            }
+
+            double activeRowFrac = (double)activeRows / Math.Max(1, rh);
+            // Reject full-height bright HUD / puzzle / exploration glare
+            if (activeRowFrac > p.Cfg("text_max_active_row_frac", 0.48)) return;
+            // Require crisp character stroke transitions (rejects stamina bar & blank CG)
+            if (maxRowTrans < (int)p.Cfg("text_min_max_trans", 14) || transRows < (int)p.Cfg("text_min_trans_rows", 7)) return;
+
+            // On bright backdrops (avgLuma > 84, e.g. sunny street dialogue), require dense single-line crisp text
+            // to cleanly separate street dialogue from combat stamina HUD & bright character menus.
+            if (avgLuma > 84)
+            {
+                int lEnd = rw * 15 / 100, cStart = rw * 20 / 100, cEnd = rw * 80 / 100, rStart = rw * 85 / 100;
+                int lHit = 0, cHit = 0, rHit = 0;
+                for (int y = 0; y < rh; y++)
+                {
+                    int off = y * rw;
+                    for (int x = 0; x < lEnd; x++) if (dlgMask[off + x]) lHit++;
+                    for (int x = cStart; x < cEnd; x++) if (dlgMask[off + x]) cHit++;
+                    for (int x = rStart; x < rw; x++) if (dlgMask[off + x]) rHit++;
+                }
+                double lCov = (double)lHit / Math.Max(1, rh * lEnd);
+                double cCov = (double)cHit / Math.Max(1, rh * (cEnd - cStart));
+                double rCov = (double)rHit / Math.Max(1, rh * (rw - rStart));
+                if (edgCov < 0.0055 || maxRowTrans < 45 || cCov < 0.005 || cCov <= lCov || cCov <= rCov) return;
+            }
+
+            snap.HasDialogue = true;
+            snap.DialogueRoi = dlgRect;
+            snap.SpeakerText = "";
+            snap.DialogueWhiteCount = dlgCnt;
+            snap.DialogueSignature = "N|" + FastBitmapUtil.GridSig(dlgMask, rw, rh, 48, 10);
+            // Include warm gold/beige inline speaker text (e.g. "話者: 台詞") in the written OCR mask
+            int ocrCnt;
+            bool[] ocrMask = FastBitmapUtil.BuildMask(dlgRect, (x, y) => {
+                if (dlgMask[(y - dlgRect.Top) * rw + (x - dlgRect.Left)]) return true;
+                int idx = y * stride + x * 4;
+                int b = buf[idx], g = buf[idx + 1], r = buf[idx + 2];
+                int l = (r * 77 + g * 150 + b * 29) >> 8;
+                return r >= 165 && g >= 125 && (r - b) >= 28 && l >= 135 && FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 135, 140, darkNb, rad);
+            }, out ocrCnt);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(dlgRect, ocrMask));
+        }
+
+        private static void DetectDarkTutorial(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            int bgMaxL = (int)p.Cfg("tutorial_bg_max_luma", 55);
+            double dTop = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.08), (int)(H * 0.08), (int)(W * 0.92), (int)(H * 0.24), bgMaxL);
+            double dBot = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.08), (int)(H * 0.78), (int)(W * 0.92), (int)(H * 0.92), bgMaxL);
+            double dLft = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.03), (int)(H * 0.24), (int)(W * 0.14), (int)(H * 0.78), bgMaxL);
+            double dRgt = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.86), (int)(H * 0.24), (int)(W * 0.97), (int)(H * 0.78), bgMaxL);
+            double outerDark = (dTop + dBot + dLft + dRgt) * 0.25;
+            if (outerDark < p.Cfg("tutorial_outer_dark", 0.58)) return;
+
+            int tx0 = (int)(W * p.Cfg("tutorial_x0", 0.16));
+            int tx1 = (int)(W * p.Cfg("tutorial_x1", 0.84));
+            int ty0 = (int)(H * p.Cfg("tutorial_y0", 0.70));
+            int ty1 = (int)(H * p.Cfg("tutorial_y1", 0.89));
+            var roi = Rectangle.FromLTRB(tx0, ty0, tx1, ty1);
+
+            double avgL = FastBitmapUtil.SampleAvgLuma(buf, stride, W, H, tx0, ty0, tx1, ty1);
+            if (avgL > p.Cfg("tutorial_max_luma", 75)) return;
+
+            int rad = Math.Max(2, (int)Math.Round(H / 260.0));
+            int cnt;
+            bool[] mask = FastBitmapUtil.BuildMask(roi, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 178, 58, 110, rad), out cnt);
+            double cov = cnt / Math.Max(1.0, (roi.Width * roi.Height) / 4.0);
+            if (cov < p.Cfg("tutorial_min_cov", 0.0005) || cov > 0.18) return;
+
+            int maxTr = 0, trRows = 0;
+            for (int y = 0; y < roi.Height; y++)
+            {
+                int off = y * roi.Width;
+                int tr = 0; bool prev = false;
+                for (int x = 0; x < roi.Width; x++)
+                {
+                    bool v = mask[off + x];
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if (tr > maxTr) maxTr = tr;
+                if (tr >= 4) trRows++;
+            }
+            if (maxTr < 6 || trRows < 3) return;
+
+            snap.HasDialogue = true;
+            snap.DialogueRoi = roi;
+            snap.SpeakerText = "";
+            snap.DialogueWhiteCount = cnt;
+            snap.DialogueSignature = "tut:N|" + FastBitmapUtil.GridSig(mask, roi.Width, roi.Height, 48, 10);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(roi, mask));
+        }
+
+        private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            int y0 = (int)(H * p.Cfg("choice_y0", 0.38));
+            int y1 = (int)(H * p.Cfg("choice_y1", 0.78));
+            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.64));
+            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.71));
+            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.70));
+            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.94));
+            int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.96));
+            int darkMax = (int)p.Cfg("choice_dark_max", 80);
+
+            int nRows = y1 - y0;
+            if (nRows <= 10) return;
+
+            var isPillRow = new bool[nRows];
+            int bgStep = Math.Max(2, (bgX1 - bgX0) / 80);
+            for (int r = 0; r < nRows; r++)
+            {
+                int y = y0 + r;
+                int dark = 0, tot = 0;
+                for (int x = bgX0; x < bgX1; x += bgStep)
+                {
+                    tot++;
+                    if (FastBitmapUtil.Luma(buf, stride, x, y) <= darkMax) dark++;
+                }
+                if (tot > 0 && (double)dark / tot >= 0.62) isPillRow[r] = true;
+            }
+
+            var iconRow = new bool[nRows];
+            var iconRight = new int[nRows];
+            for (int r = 0; r < nRows; r++)
+            {
+                if (!isPillRow[r]) continue;
+                int y = y0 + r;
+                int wCnt = 0, maxX = iconX0;
+                for (int x = iconX0; x < iconX1; x++)
+                {
+                    if (FastBitmapUtil.Luma(buf, stride, x, y) >= 195 && FastBitmapUtil.Sat(buf, stride, x, y) <= 45)
+                    {
+                        wCnt++;
+                        if (x > maxX) maxX = x;
+                    }
+                }
+                if (wCnt >= Math.Max(4, (iconX1 - iconX0) / 14))
+                {
+                    iconRow[r] = true;
+                    iconRight[r] = maxX;
+                }
+            }
+
+            var rects = new List<Rectangle>();
+            var sigParts = new List<string>();
+            int minIconH = Math.Max(6, (int)(H * 0.015));
+            int maxIconH = Math.Max(minIconH + 8, (int)(H * 0.045));
+            int rad = Math.Max(2, (int)Math.Round(H / 260.0));
+            int i = 0;
+            while (i < nRows)
+            {
+                if (!iconRow[i]) { i++; continue; }
+                int s = i, e = i, gap = 0, maxR = iconX0;
+                while (i < nRows)
+                {
+                    if (iconRow[i]) { gap = 0; e = i; if (iconRight[i] > maxR) maxR = iconRight[i]; }
+                    else { gap++; if (gap > Math.Max(2, H / 200)) break; }
+                    i++;
+                }
+                int ih = e - s + 1;
+                if (ih < minIconH || ih > maxIconH) continue;
+
+                int topR = s, botR = e;
+                while (topR > 0 && isPillRow[topR - 1] && (s - topR) < (int)(H * 0.06)) topR--;
+                while (botR < nRows - 1 && isPillRow[botR + 1] && (botR - e) < (int)(H * 0.06)) botR++;
+                if (botR - topR > (int)(H * 0.095)) continue;
+
+                int bandTop = y0 + Math.Max(0, s - (int)(H * 0.012));
+                int bandBot = y0 + Math.Min(nRows - 1, e + (int)(H * 0.014)) + 1;
+                if (rects.Count > 0 && bandTop < rects[rects.Count - 1].Bottom + 2)
+                    bandTop = rects[rects.Count - 1].Bottom + 2;
+                if (bandBot - bandTop < minIconH) continue;
+
+                int textX0 = FastBitmapUtil.Clamp(maxR + (int)(W * 0.006), iconX0, cropX1 - 20);
+                var rect = Rectangle.FromLTRB(textX0, bandTop, cropX1, bandBot);
+                int tCnt;
+                bool[] mask = FastBitmapUtil.BuildMask(rect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 185, 50, 110, rad), out tCnt);
+
+                int trRows = 0, maxTr = 0;
+                for (int yy = 0; yy < rect.Height; yy++)
+                {
+                    int tr = 0; bool prev = false; int off = yy * rect.Width;
+                    for (int xx = 0; xx < rect.Width; xx++)
+                    {
+                        bool v = mask[off + xx];
+                        if (v != prev) { tr++; prev = v; }
+                    }
+                    if (tr > maxTr) maxTr = tr;
+                    if (tr >= 6) trRows++;
+                }
+                if (maxTr < 10 || trRows < 5) continue;
+
+                rects.Add(rect);
+                sigParts.Add(string.Format("{0}:{1}", bandTop * 100 / H, (bandBot - bandTop) * 100 / H));
+                edits.Add(new KeyValuePair<Rectangle, bool[]>(rect, mask));
+            }
+
+            if (rects.Count > 0 && rects.Count <= (int)p.Cfg("choice_max_count", 5))
+            {
+                snap.HasChoices = true;
+                snap.ChoiceRects = rects;
+                snap.ChoicesSignature = string.Join("|", sigParts.ToArray());
+            }
+        }
+    }
+}

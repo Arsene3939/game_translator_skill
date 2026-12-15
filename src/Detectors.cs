@@ -38,9 +38,17 @@ namespace GameTranslator
             if (string.Equals(name, "blue_archive", StringComparison.OrdinalIgnoreCase))
                 return new BlueArchiveDetector();
             if (string.Equals(name, "wuthering_waves_vn", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "wuthering_waves_nameless_dream", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "wuthering_waves", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(name, "wuthering_waves_nameless_dream", StringComparison.OrdinalIgnoreCase))
                 return new WutheringWavesDetector();
+            if (string.Equals(name, "wuthering_waves", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "wuthering_waves_main", StringComparison.OrdinalIgnoreCase))
+                return new WutheringWavesMainDetector();
+            if (string.Equals(name, "honkai_star_rail", StringComparison.OrdinalIgnoreCase))
+                return new HonkaiStarRailDetector();
+            if (string.Equals(name, "genshin_impact", StringComparison.OrdinalIgnoreCase))
+                return new GenshinImpactDetector();
+            if (string.Equals(name, "silver_palace", StringComparison.OrdinalIgnoreCase))
+                return new SilverPalaceDetector();
             if (string.Equals(name, "stella_sora", StringComparison.OrdinalIgnoreCase))
                 return new StellaSoraDetector();
             return new GenericDetector();
@@ -49,6 +57,26 @@ namespace GameTranslator
 
     internal static class FastBitmapUtil
     {
+        public static int Clamp(int v, int lo, int hi)
+        {
+            return v < lo ? lo : (v > hi ? hi : v);
+        }
+
+        public static int Luma(byte[] buf, int stride, int x, int y)
+        {
+            int i = y * stride + x * 4;
+            return (buf[i + 2] * 77 + buf[i + 1] * 150 + buf[i] * 29) >> 8;
+        }
+
+        public static int Sat(byte[] buf, int stride, int x, int y)
+        {
+            int i = y * stride + x * 4;
+            int b = buf[i], g = buf[i + 1], r = buf[i + 2];
+            int maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            return maxC - minC;
+        }
+
         public static byte[] ExtractBgraBytes(Bitmap bmp, out int stride)
         {
             var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
@@ -64,6 +92,163 @@ namespace GameTranslator
             {
                 bmp.UnlockBits(data);
             }
+        }
+
+        public static bool[] BuildMask(Rectangle r, Func<int, int, bool> pred, out int count)
+        {
+            var m = new bool[r.Width * r.Height];
+            count = 0;
+            for (int y = 0; y < r.Height; y++)
+            {
+                int row = y * r.Width;
+                for (int x = 0; x < r.Width; x++)
+                {
+                    if (pred(r.Left + x, r.Top + y))
+                    {
+                        m[row + x] = true;
+                        if (((x | y) & 1) == 0) count++;
+                    }
+                }
+            }
+            return m;
+        }
+
+        public static int KeepMainRun(bool[] m, int w, int h, int maxGap, double keepFrac)
+        {
+            var col = new int[w];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    if (m[y * w + x]) col[x]++;
+            var runs = new List<int[]>();
+            int rs = -1, last = -1, mass = 0;
+            for (int x = 0; x < w; x++)
+            {
+                if (col[x] == 0) continue;
+                if (rs >= 0 && x - last > maxGap) { runs.Add(new[] { rs, last, mass }); rs = -1; }
+                if (rs < 0) { rs = x; mass = 0; }
+                last = x; mass += col[x];
+            }
+            if (rs >= 0) runs.Add(new[] { rs, last, mass });
+            int best = 0;
+            foreach (var r in runs) if (r[2] > best) best = r[2];
+            int kept = 0;
+            foreach (var r in runs)
+            {
+                if (r[2] >= best * keepFrac) { kept += r[2]; continue; }
+                for (int y = 0; y < h; y++)
+                    for (int x = r[0]; x <= r[1]; x++)
+                        m[y * w + x] = false;
+            }
+            return kept / 4;
+        }
+
+        public static string GridSig(bool[] m, int w, int h, int cols, int rows)
+        {
+            if (w <= 0 || h <= 0) return "";
+            var hitc = new int[cols * rows];
+            var totc = new int[cols * rows];
+            for (int y = 0; y < h; y += 2)
+            {
+                int gy = Math.Min(rows - 1, y * rows / h);
+                for (int x = 0; x < w; x += 2)
+                {
+                    int gx = Math.Min(cols - 1, x * cols / w);
+                    totc[gy * cols + gx]++;
+                    if (m[y * w + x]) hitc[gy * cols + gx]++;
+                }
+            }
+            var c = new char[cols * rows];
+            for (int i = 0; i < c.Length; i++)
+            {
+                double f = totc[i] == 0 ? 0 : (double)hitc[i] / totc[i];
+                c[i] = f < 0.02 ? '0' : (f < 0.10 ? '1' : (f < 0.22 ? '2' : '3'));
+            }
+            return new string(c);
+        }
+
+        public static void WriteMask(Bitmap frame, Rectangle r, bool[] m)
+        {
+            r = Rectangle.Intersect(r, new Rectangle(0, 0, frame.Width, frame.Height));
+            if (r.Width <= 0 || r.Height <= 0) return;
+            var data = frame.LockBits(r, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                var row = new byte[r.Width * 4];
+                for (int y = 0; y < r.Height; y++)
+                {
+                    for (int x = 0; x < r.Width; x++)
+                    {
+                        byte v = m[y * r.Width + x] ? (byte)0 : (byte)255;
+                        int i = x * 4;
+                        row[i] = v; row[i + 1] = v; row[i + 2] = v; row[i + 3] = 255;
+                    }
+                    Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, row.Length);
+                }
+            }
+            finally { frame.UnlockBits(data); }
+        }
+
+        public static double SampleDarkFrac(byte[] buf, int stride, int W, int H, int x0, int y0, int x1, int y1, int maxLuma)
+        {
+            x0 = Clamp(x0, 0, W); x1 = Clamp(x1, 0, W);
+            y0 = Clamp(y0, 0, H); y1 = Clamp(y1, 0, H);
+            if (x1 <= x0 || y1 <= y0) return 0;
+            int sx = Math.Max(1, (x1 - x0) / 80);
+            int sy = Math.Max(1, (y1 - y0) / 24);
+            int hit = 0, tot = 0;
+            for (int y = y0; y < y1; y += sy)
+            {
+                int rowOff = y * stride;
+                for (int x = x0; x < x1; x += sx)
+                {
+                    int i = rowOff + x * 4;
+                    int l = (buf[i + 2] * 77 + buf[i + 1] * 150 + buf[i] * 29) >> 8;
+                    tot++;
+                    if (l <= maxLuma) hit++;
+                }
+            }
+            return tot > 0 ? (double)hit / tot : 0;
+        }
+
+        public static double SampleAvgLuma(byte[] buf, int stride, int W, int H, int x0, int y0, int x1, int y1)
+        {
+            x0 = Clamp(x0, 0, W); x1 = Clamp(x1, 0, W);
+            y0 = Clamp(y0, 0, H); y1 = Clamp(y1, 0, H);
+            if (x1 <= x0 || y1 <= y0) return 0;
+            int sx = Math.Max(1, (x1 - x0) / 80);
+            int sy = Math.Max(1, (y1 - y0) / 24);
+            long sum = 0; int tot = 0;
+            for (int y = y0; y < y1; y += sy)
+            {
+                int rowOff = y * stride;
+                for (int x = x0; x < x1; x += sx)
+                {
+                    int i = rowOff + x * 4;
+                    sum += (buf[i + 2] * 77 + buf[i + 1] * 150 + buf[i] * 29) >> 8;
+                    tot++;
+                }
+            }
+            return tot > 0 ? (double)sum / tot : 0;
+        }
+
+        public static bool IsEdgedWhite(byte[] buf, int stride, int W, int H, int x, int y, int minLuma, int maxSat, int darkMax, int rad)
+        {
+            int i = y * stride + x * 4;
+            int b = buf[i], g = buf[i + 1], r = buf[i + 2];
+            int l = (r * 77 + g * 150 + b * 29) >> 8;
+            if (l < minLuma) return false;
+            int maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if (maxC - minC > maxSat) return false;
+            int yUp = y - rad >= 0 ? y - rad : 0;
+            int yDn = y + rad < H ? y + rad : H - 1;
+            int xLt = x - rad >= 0 ? x - rad : 0;
+            int xRt = x + rad < W ? x + rad : W - 1;
+            if (Luma(buf, stride, x, yUp) <= darkMax) return true;
+            if (Luma(buf, stride, x, yDn) <= darkMax) return true;
+            if (Luma(buf, stride, xLt, y) <= darkMax) return true;
+            if (Luma(buf, stride, xRt, y) <= darkMax) return true;
+            return false;
         }
 
         /// <summary>
