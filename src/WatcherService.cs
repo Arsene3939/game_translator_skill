@@ -48,8 +48,12 @@ namespace GameTranslator
         private string _pendingChoiceSig = "";
         private long _pendingChoiceSinceMs;
         private string _lastEmittedChoiceKey = "";
+        private List<string> _lastEmittedChoices = new List<string>();
         private string _choiceCandidateKey = "";
+        private List<string> _choiceCandidateChoices = new List<string>();
         private int _choiceCandidateTries;
+        private List<string> _recentEmittedChoices = new List<string>();
+        private long _recentEmittedChoiceMs;
         private int _noChoiceFrames;
         private int _noDlgFrames;
         private bool _dialogueVisible;
@@ -115,6 +119,9 @@ namespace GameTranslator
                 _lastChoiceSig = "";
                 _pendingChoiceSig = "";
                 _lastEmittedChoiceKey = "";
+                _lastEmittedChoices = new List<string>();
+                _choiceCandidateChoices = new List<string>();
+                _recentEmittedChoices = new List<string>();
                 _lastEmittedChoiceRects = new List<Rectangle>();
             }
         }
@@ -128,6 +135,9 @@ namespace GameTranslator
             _lastChoiceSig = "";
             _pendingChoiceSig = "";
             _lastEmittedChoiceKey = "";
+            _lastEmittedChoices = new List<string>();
+            _choiceCandidateChoices = new List<string>();
+            _recentEmittedChoices = new List<string>();
             _lastEmittedChoiceRects = new List<Rectangle>();
             _forceRescan = true;
         }
@@ -210,7 +220,7 @@ namespace GameTranslator
                                 if (_lastChoiceRects.Count == 0 || !SameChoiceLayout(_lastChoiceRects, snap.ChoiceRects, frame.Height))
                                     _lastChoiceRects = new List<Rectangle>(snap.ChoiceRects);
                             }
-                            else if (_noChoiceFrames >= 3)
+                            else if (_noChoiceFrames >= Math.Max(3, (int)_profile.Cfg("choice_clear_frames", 8)))
                                 _lastChoiceRects = new List<Rectangle>();
 
                             EmitSceneState(new SceneVisualState
@@ -401,6 +411,7 @@ namespace GameTranslator
             }
             _lastEmittedDlgKey = key;
             _lastEmittedDlgSig = snap.DialogueSignature;
+            _recentEmittedChoices.Clear();
 
             bool skipTrans = _paused && !forced;
             var ev = _store.EmitEvent("dialogue", speaker, body, null, null, null, "", skipTrans);
@@ -410,16 +421,19 @@ namespace GameTranslator
 
         private void ProcessChoices(Bitmap frame, DetectionSnapshot snap, long nowMs, bool forced)
         {
+            int clearFrames = Math.Max(3, (int)_profile.Cfg("choice_clear_frames", 8));
             if (!snap.HasChoices || snap.ChoiceRects.Count == 0)
             {
                 _pendingChoiceSig = "";
                 _choiceCandidateKey = "";
+                _choiceCandidateChoices.Clear();
                 _choiceCandidateTries = 0;
                 _noChoiceFrames++;
-                if (_noChoiceFrames == 3 && !string.IsNullOrEmpty(_lastEmittedChoiceKey))
+                if (_noChoiceFrames == clearFrames && !string.IsNullOrEmpty(_lastEmittedChoiceKey))
                 {
                     _lastChoiceSig = "";
                     _lastEmittedChoiceKey = "";
+                    _lastEmittedChoices.Clear();
                     _lastEmittedChoiceRects = new List<Rectangle>();
                     _store.ClearCurrentChoices();
                     var ch = ChoicesCleared;
@@ -452,6 +466,7 @@ namespace GameTranslator
 
         private void RunChoicesOcr(Bitmap frame, DetectionSnapshot snap, bool forced, long nowMs)
         {
+            ApplyLegacyBinarizeIfNeeded(frame, snap);
             _lastChoiceSig = snap.ChoicesSignature;
             _pendingChoiceSig = "";
 
@@ -492,13 +507,39 @@ namespace GameTranslator
             }
 
             string key = NormalizeKey(string.Join("||", choices.ToArray()));
-            if (!forced && key == _lastEmittedChoiceKey) return;
+            double simThresh = _profile.Cfg("choice_dedupe_sim", _profile.Cfg("text_dedupe_sim", 0.72));
+
+            // Fuzzy text deduplication against currently visible choices (guards against OCR jitter & subset flicker)
+            if (!forced && (key == _lastEmittedChoiceKey
+                || (_lastEmittedChoices.Count > 0 && IsSimilarChoiceSet(_lastEmittedChoices, choices, simThresh))))
+            {
+                if (choices.Count >= _lastEmittedChoices.Count)
+                    _lastEmittedChoiceRects = new List<Rectangle>(snap.ChoiceRects);
+                return;
+            }
+
+            // Recent-choice cooldown: if choices briefly dropped out (>choice_clear_frames) due to background/camera
+            // flicker and immediately reappeared with the same/similar text, re-latch silently without spamming events.
+            int cooldownMs = Math.Max(0, (int)_profile.Cfg("choice_dedupe_cooldown_ms", 8000));
+            if (!forced && cooldownMs > 0 && _recentEmittedChoices.Count > 0
+                && (nowMs - _recentEmittedChoiceMs) <= cooldownMs
+                && IsSimilarChoiceSet(_recentEmittedChoices, choices, simThresh))
+            {
+                _lastEmittedChoiceKey = NormalizeKey(string.Join("||", _recentEmittedChoices.ToArray()));
+                _lastEmittedChoices = new List<string>(_recentEmittedChoices);
+                _lastEmittedChoiceRects = new List<Rectangle>(snap.ChoiceRects);
+                _recentEmittedChoiceMs = nowMs;
+                return;
+            }
 
             // Choice buttons slide/fade in: OCR of a half-drawn frame gives garbage that changes every pass.
             // Only emit once two consecutive OCR passes agree (or after 3 tries, so jittery OCR still gets through).
-            if (!forced && key != _choiceCandidateKey && _choiceCandidateTries < 2)
+            bool matchesCandidate = (key == _choiceCandidateKey)
+                || (_choiceCandidateChoices.Count == choices.Count && IsSimilarChoiceSet(_choiceCandidateChoices, choices, simThresh));
+            if (!forced && !matchesCandidate && _choiceCandidateTries < 2)
             {
                 _choiceCandidateKey = key;
+                _choiceCandidateChoices = new List<string>(choices);
                 _choiceCandidateTries++;
                 _lastChoiceSig = "";
                 _pendingChoiceSig = snap.ChoicesSignature;
@@ -506,15 +547,45 @@ namespace GameTranslator
                 return;
             }
             _choiceCandidateKey = key;
+            _choiceCandidateChoices = new List<string>(choices);
             _choiceCandidateTries = 0;
             _lastEmittedChoiceKey = key;
+            _lastEmittedChoices = new List<string>(choices);
             _lastEmittedChoiceRects = new List<Rectangle>(snap.ChoiceRects);
+            _recentEmittedChoices = new List<string>(choices);
+            _recentEmittedChoiceMs = nowMs;
             SaveChoiceDebugFrame(frame, snap, "emitted");
 
             bool skipTrans = _paused && !forced;
             var ev = _store.EmitEvent("choices", "選択肢", string.Join("\n", choices.ToArray()), choices, null, null, "", skipTrans);
             var h = EventEmitted;
             if (h != null) h(ev, skipTrans);
+        }
+
+        // Compares two choice sets with fuzzy Japanese OCR similarity.
+        // Suppresses punctuation/dakuten jitter (same count) and subset flicker (e.g. 2->1->2),
+        // while allowing genuinely new choices (e.g. 1->2 slide-in or a different menu) through.
+        internal static bool IsSimilarChoiceSet(List<string> prev, List<string> cur, double threshold)
+        {
+            if (prev == null || cur == null || prev.Count == 0 || cur.Count == 0) return false;
+            if (NormalizeKey(string.Join("||", prev.ToArray())) == NormalizeKey(string.Join("||", cur.ToArray())))
+                return true;
+            if (cur.Count > prev.Count) return false;
+            double itemThresh = Math.Max(0.70, threshold);
+            for (int i = 0; i < cur.Count; i++)
+            {
+                bool matched = false;
+                for (int j = 0; j < prev.Count; j++)
+                {
+                    if (IsSimilarDialogueText(prev[j], cur[i], itemThresh))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) return false;
+            }
+            return true;
         }
 
         private static bool SameChoiceLayout(List<Rectangle> a, List<Rectangle> b, int frameH)

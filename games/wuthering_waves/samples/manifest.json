@@ -60,10 +60,10 @@
     "scenario": "dialogue_speaker"
   },
   {
-    "file": "11_choices_3_carlotta.jpg",
-    "expect_dialogue": true,
+    "file": "11_choices_3_interact.jpg",
+    "expect_dialogue": false,
     "expect_choices": 3,
-    "scenario": "choices_3"
+    "scenario": "interact_choices_3"
   },
   {
     "file": "12_choices_1_npc.jpg",
@@ -118,5 +118,17 @@
     "expect_dialogue": false,
     "expect_choices": 0,
     "scenario": "neg_combat"
+  },
+  {
+    "file": "21_live_quest_topleft.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "scenario": "quest_topleft"
+  },
+  {
+    "file": "22_live_choices_2_fog.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 2,
+    "scenario": "choices_2_bright_fog"
   }
 ]

@@ -41,9 +41,13 @@ namespace GameTranslator
             // 3) Standard main-story / overworld dialogue (anchored on centered gold speaker name)
             DetectMainDialogue(buf, stride, W, H, p, snap, edits);
 
-            // 4) Right-side choice pills (only when dialogue is active unless configured otherwise)
-            if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 1) < 0.5)
+            // 4) Right-side choice / interaction pills (both story dialogue choices and standalone F-interact prompts)
+            if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 0) < 0.5)
                 DetectChoices(buf, stride, W, H, p, snap, edits);
+
+            // 5) Top-left exploration quest objective tracker (when no story dialogue or choice prompt is active)
+            if (!snap.HasDialogue && !snap.HasChoices && p.Cfg("quest_enabled", 1) >= 0.5)
+                DetectTopLeftQuest(buf, stride, W, H, p, snap, edits);
 
             snap.BinarizeMasks = edits;
             return snap;
@@ -276,17 +280,80 @@ namespace GameTranslator
             edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
         }
 
+        private static void DetectTopLeftQuest(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            // Gold star/diamond quest marker immediately left of the objective title (x ~0.008..0.028, y ~0.240..0.285)
+            int ix0 = (int)(W * p.Cfg("quest_icon_x0", 0.008));
+            int ix1 = (int)(W * p.Cfg("quest_icon_x1", 0.028));
+            int iy0 = (int)(H * p.Cfg("quest_icon_y0", 0.240));
+            int iy1 = (int)(H * p.Cfg("quest_icon_y1", 0.285));
+            int goldPx = 0, totPx = 0;
+            for (int y = iy0; y < iy1; y++)
+            {
+                for (int x = ix0; x < ix1; x++)
+                {
+                    totPx++;
+                    int off = y * stride + x * 4;
+                    int b = buf[off], g = buf[off + 1], r = buf[off + 2];
+                    if (r >= 180 && g >= 150 && (r - b) >= 55 && (g - b) >= 35) goldPx++;
+                }
+            }
+            double goldCov = totPx > 0 ? (double)goldPx / totPx : 0.0;
+            if (goldCov < p.Cfg("quest_icon_min_cov", 0.135)) return;
+
+            // Objective title + sub-objective (stops at y1=0.330 so the walking distance "19M ▲" below never causes debounce churn)
+            int qx0 = (int)(W * p.Cfg("quest_x0", 0.025));
+            int qx1 = (int)(W * p.Cfg("quest_x1", 0.215));
+            int qy0 = (int)(H * p.Cfg("quest_y0", 0.242));
+            int qy1 = (int)(H * p.Cfg("quest_y1", 0.330));
+            var roi = Rectangle.FromLTRB(qx0, qy0, qx1, qy1);
+
+            int rad = Math.Max(2, (int)Math.Round(H / 270.0));
+            int qCnt;
+            bool[] qMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, roi, 175, 60, 140, rad, out qCnt);
+
+            int rw = roi.Width, rh = roi.Height;
+            int transRows = 0, maxRowTrans = 0;
+            for (int y = 0; y < rh; y++)
+            {
+                int rowOff = y * rw;
+                int tr = 0; bool prev = false;
+                for (int x = 0; x < rw; x += 2)
+                {
+                    bool v = qMask[rowOff + x];
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if (tr > maxRowTrans) maxRowTrans = tr;
+                if (tr >= 4) transRows++;
+            }
+            if (maxRowTrans < (int)p.Cfg("quest_min_max_trans", 10) || transRows < (int)p.Cfg("quest_min_trans_rows", 6))
+                return;
+
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(qMask, rw, rh, 4, out cleanCnt);
+            var tightRoi = new Rectangle(roi.Left + tightLocal.Left, roi.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+            bool[] tightMask = FastBitmapUtil.CropMask(qMask, rw, tightLocal);
+
+            snap.HasDialogue = true;
+            snap.SpeakerText = "";
+            snap.DialogueRoi = tightRoi;
+            snap.DialogueWhiteCount = cleanCnt;
+            snap.DialogueSignature = "quest:N|" + FastBitmapUtil.StableGridSig(qMask, rw, rh, 24, 6);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
+        }
+
         private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,
             DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
         {
             int y0 = (int)(H * p.Cfg("choice_y0", 0.42));
             int y1 = (int)(H * p.Cfg("choice_y1", 0.775));
-            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.665));
-            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.728));
-            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.72));
-            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.96));
-            int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.985));
-            int darkMax = (int)p.Cfg("choice_dark_max", 105);
+            int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.642));
+            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.715));
+            int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.640));
+            int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.810));
+            int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.94));
+            int darkMax = (int)p.Cfg("choice_dark_max", 136);
 
             int nRows = y1 - y0;
             if (nRows <= 10) return;
@@ -299,34 +366,54 @@ namespace GameTranslator
                 int dark = 0, tot = 0;
                 for (int x = bgX0; x < bgX1; x += bgStep)
                 {
+                    int l = FastBitmapUtil.Luma(buf, stride, x, y);
+                    int s = FastBitmapUtil.Sat(buf, stride, x, y);
+                    // Exclude white text/icon pixels so text inside the pill does not dilute dark-background coverage
+                    if (l >= 195 && s <= 45) continue;
                     tot++;
-                    if (FastBitmapUtil.Luma(buf, stride, x, y) <= darkMax) dark++;
+                    if (l <= darkMax) dark++;
                 }
-                if (tot > 0 && (double)dark / tot >= 0.52) isPillRow[r] = true;
+                if (tot >= 10 && (double)dark / tot >= 0.68) isPillRow[r] = true;
             }
 
+            // Stop scanning each icon row right after the icon (maxIconW) so choice text immediately beside it isn't eaten.
+            // Require a dark pixel before the icon run so bright scenery bleeding across iconX0 is skipped.
             var iconRow = new bool[nRows];
             var iconRight = new int[nRows];
+            int maxIconW = Math.Max(14, (int)(W * 0.032));
+            int minIconW = Math.Max(3, (int)(W * 0.0055));
+            int maxIconGap = Math.Max(5, W / 180);
             for (int r = 0; r < nRows; r++)
             {
                 if (!isPillRow[r]) continue;
                 int y = y0 + r;
                 int wCnt = 0, firstX = -1, lastX = iconX0, gapX = 0;
+                bool seenDark = (FastBitmapUtil.Luma(buf, stride, Math.Max(0, iconX0 - 1), y) < 170);
                 for (int x = iconX0; x < iconX1; x++)
                 {
                     bool isW = FastBitmapUtil.Luma(buf, stride, x, y) >= 185 && FastBitmapUtil.Sat(buf, stride, x, y) <= 50;
+                    if (!seenDark)
+                    {
+                        if (!isW) seenDark = true;
+                        continue;
+                    }
                     if (isW)
                     {
                         if (firstX < 0) firstX = x;
+                        if (x - firstX > maxIconW) break;
                         wCnt++; lastX = x; gapX = 0;
                     }
                     else if (firstX >= 0)
                     {
                         gapX++;
-                        if (gapX > Math.Max(8, W / 90)) break; // allow 3-dot speech bubble interior gaps
+                        if (gapX > maxIconGap)
+                        {
+                            if (wCnt >= 3) break;
+                            wCnt = 0; firstX = -1; lastX = iconX0; gapX = 0;
+                        }
                     }
                 }
-                if (wCnt >= Math.Max(4, (iconX1 - iconX0) / 14))
+                if (wCnt >= minIconW)
                 {
                     iconRow[r] = true;
                     iconRight[r] = lastX;
@@ -335,7 +422,7 @@ namespace GameTranslator
 
             var rects = new List<Rectangle>();
             var sigParts = new List<string>();
-            int minIconH = Math.Max(6, (int)(H * 0.014));
+            int minIconH = Math.Max(6, (int)(H * 0.013));
             int maxIconH = Math.Max(minIconH + 8, (int)(H * 0.055));
             int rad = Math.Max(2, (int)Math.Round(H / 270.0));
             int i = 0;
@@ -353,22 +440,22 @@ namespace GameTranslator
                 if (ih < minIconH || ih > maxIconH) continue;
 
                 int cy = (s + e) / 2;
-                int maxHalf = (int)(H * p.Cfg("choice_max_half", 0.045));
+                int maxHalf = (int)(H * p.Cfg("choice_max_half", 0.036));
                 int topR = s, botR = e;
                 while (topR > 0 && cy - topR < maxHalf && isPillRow[topR - 1]) topR--;
                 while (botR < nRows - 1 && botR - cy < maxHalf && isPillRow[botR + 1]) botR++;
                 int bandTop = y0 + Math.Max(topR, s - (int)(H * 0.018));
-                int bandBot = y0 + Math.Min(botR, e + (int)(H * 0.032)) + 1;
+                int bandBot = y0 + Math.Min(botR, e + (int)(H * 0.024)) + 1;
 
                 if (rects.Count > 0 && bandTop < rects[rects.Count - 1].Bottom + 2)
                     bandTop = rects[rects.Count - 1].Bottom + 2;
                 if (bandBot - bandTop < minIconH) continue;
 
-                int textX0 = FastBitmapUtil.Clamp(maxR + (int)(W * 0.006), iconX0, cropX1 - 20);
+                int textX0 = FastBitmapUtil.Clamp(maxR + (int)(W * 0.005), iconX0, cropX1 - 20);
                 var rect = Rectangle.FromLTRB(textX0, bandTop, cropX1, bandBot);
 
                 int tCnt;
-                bool[] mask = FastBitmapUtil.BuildMask(rect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 175, 55, 115, rad), out tCnt);
+                bool[] mask = FastBitmapUtil.BuildMask(rect, (x, y) => FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 175, 55, 155, rad), out tCnt);
                 int trRows = 0, maxTr = 0;
                 for (int yy = 0; yy < rect.Height; yy++)
                 {
@@ -381,7 +468,7 @@ namespace GameTranslator
                     if (tr > maxTr) maxTr = tr;
                     if (tr >= 4) trRows++;
                 }
-                if (maxTr < 6 || trRows < 3) continue;
+                if (maxTr < 8 || trRows < 4) continue;
 
                 rects.Add(rect);
                 sigParts.Add(string.Format("{0}:{1}", bandTop * 50 / H, (bandBot - bandTop) * 50 / H));
