@@ -42,6 +42,10 @@ namespace GameTranslator
             if (snap.HasDialogue || p.Cfg("choice_require_dialogue", 1) < 0.5)
                 DetectChoices(buf, stride, W, H, p, snap, edits);
 
+            // 5) Top-left exploration quest objective tracker (when no dialogue or choice is active)
+            if (!snap.HasDialogue && !snap.HasChoices && p.Cfg("quest_enabled", 1) >= 0.5)
+                DetectTopLeftQuest(buf, stride, W, H, p, snap, edits);
+
             snap.BinarizeMasks = edits;
             return snap;
         }
@@ -146,6 +150,35 @@ namespace GameTranslator
             Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(dlgMask, rw, rh, 6, out cleanCnt);
             var tightRoi = new Rectangle(dlgRect.Left + tightLocal.Left, dlgRect.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
 
+            // Expand tightRoi leftward if an inline gold/beige speaker prefix (e.g. "Arsene・探偵:") precedes the white text
+            int scanTop = tightRoi.Top;
+            int scanBot = Math.Min(tightRoi.Bottom, tightRoi.Top + Math.Max(20, (int)(H * 0.055)));
+            int minGoldX = tightRoi.Left;
+            int goldGap = 0;
+            int maxGoldGap = Math.Max(14, (int)(W * 0.025));
+            for (int x = tightRoi.Left - 1; x >= dlgRect.Left; x--)
+            {
+                int colHit = 0;
+                for (int y = scanTop; y < scanBot; y++)
+                {
+                    int idx = y * stride + x * 4;
+                    int b = buf[idx], g = buf[idx + 1], r = buf[idx + 2];
+                    int l = (r * 77 + g * 150 + b * 29) >> 8;
+                    if (r >= 165 && g >= 125 && (r - b) >= 28 && l >= 135
+                        && FastBitmapUtil.IsEdgedWhite(buf, stride, W, H, x, y, 135, 140, darkNb, rad))
+                    {
+                        colHit++;
+                    }
+                }
+                if (colHit >= 2) { minGoldX = x; goldGap = 0; }
+                else { goldGap++; if (goldGap > maxGoldGap) break; }
+            }
+            if (minGoldX < tightRoi.Left)
+            {
+                int newLeft = Math.Max(dlgRect.Left, minGoldX - Math.Max(6, (int)(W * 0.008)));
+                tightRoi = Rectangle.FromLTRB(newLeft, tightRoi.Top, tightRoi.Right, tightRoi.Bottom);
+            }
+
             snap.HasDialogue = true;
             snap.DialogueRoi = tightRoi;
             snap.SpeakerText = "";
@@ -210,6 +243,73 @@ namespace GameTranslator
             snap.DialogueWhiteCount = cnt;
             snap.DialogueSignature = "tut:N|" + FastBitmapUtil.GridSig(mask, roi.Width, roi.Height, 48, 10);
             edits.Add(new KeyValuePair<Rectangle, bool[]>(roi, mask));
+        }
+
+
+        private static void DetectTopLeftQuest(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            // Verify circular dark minimap sits above the quest tracker (rejects menus / full-screen CG)
+            double minimapDark = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H,
+                (int)(W * 0.055), (int)(H * 0.055), (int)(W * 0.135), (int)(H * 0.195), 70);
+            if (minimapDark < 0.50) return;
+
+            // White double-diamond quest icon immediately left of the objective title
+            int ix0 = (int)(W * p.Cfg("quest_icon_x0", 0.025));
+            int ix1 = (int)(W * p.Cfg("quest_icon_x1", 0.046));
+            int iy0 = (int)(H * p.Cfg("quest_icon_y0", 0.220));
+            int iy1 = (int)(H * p.Cfg("quest_icon_y1", 0.255));
+            int wPx = 0, totPx = 0;
+            for (int y = iy0; y < iy1; y++)
+            {
+                for (int x = ix0; x < ix1; x++)
+                {
+                    totPx++;
+                    if (FastBitmapUtil.Luma(buf, stride, x, y) >= 195 && FastBitmapUtil.Sat(buf, stride, x, y) <= 45) wPx++;
+                }
+            }
+            double iconCov = totPx > 0 ? (double)wPx / totPx : 0.0;
+            if (iconCov < p.Cfg("quest_icon_min_cov", 0.21)) return;
+
+            // Objective title + sub-objective (stops at y1=0.288 above the dynamic "29m" distance counter)
+            int qx0 = (int)(W * p.Cfg("quest_x0", 0.046));
+            int qx1 = (int)(W * p.Cfg("quest_x1", 0.185));
+            int qy0 = (int)(H * p.Cfg("quest_y0", 0.222));
+            int qy1 = (int)(H * p.Cfg("quest_y1", 0.288));
+            var roi = Rectangle.FromLTRB(qx0, qy0, qx1, qy1);
+
+            int rad = Math.Max(2, (int)Math.Round(H / 260.0));
+            int qCnt;
+            bool[] qMask = FastBitmapUtil.BuildEdgedWhiteMask(buf, stride, W, H, roi, 180, 55, 145, rad, out qCnt);
+
+            int rw = roi.Width, rh = roi.Height;
+            int transRows = 0, maxRowTrans = 0;
+            for (int y = 0; y < rh; y++)
+            {
+                int rowOff = y * rw;
+                int tr = 0; bool prev = false;
+                for (int x = 0; x < rw; x += 2)
+                {
+                    bool v = qMask[rowOff + x];
+                    if (v != prev) { tr++; prev = v; }
+                }
+                if (tr > maxRowTrans) maxRowTrans = tr;
+                if (tr >= 4) transRows++;
+            }
+            if (maxRowTrans < (int)p.Cfg("quest_min_max_trans", 10) || transRows < (int)p.Cfg("quest_min_trans_rows", 6))
+                return;
+
+            int cleanCnt;
+            Rectangle tightLocal = FastBitmapUtil.IsolateSubtitleText(qMask, rw, rh, 4, out cleanCnt);
+            var tightRoi = new Rectangle(roi.Left + tightLocal.Left, roi.Top + tightLocal.Top, tightLocal.Width, tightLocal.Height);
+            bool[] tightMask = FastBitmapUtil.CropMask(qMask, rw, tightLocal);
+
+            snap.HasDialogue = true;
+            snap.SpeakerText = "";
+            snap.DialogueRoi = tightRoi;
+            snap.DialogueWhiteCount = cleanCnt;
+            snap.DialogueSignature = "quest:N|" + FastBitmapUtil.StableGridSig(qMask, rw, rh, 24, 6);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(tightRoi, tightMask));
         }
 
         private static void DetectChoices(byte[] buf, int stride, int W, int H, GameProfile p,

@@ -106,5 +106,11 @@
     "expect_dialogue": false,
     "expect_choices": 0,
     "scenario": "neg_notext"
+  },
+  {
+    "file": "19_live_overworld_inline_spk.jpg",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Overworld inline gold speaker + 2-line subtitle (Arsene・探偵: 新しい女王の祝典...) + top-left quest"
   }
 ]

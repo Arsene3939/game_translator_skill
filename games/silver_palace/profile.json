@@ -75,6 +75,16 @@
     "choice_crop_x1": 0.96,
     "choice_dark_max": 80,
     "choice_max_count": 5,
-    "sig_jitter_tol": 0.055
+    "sig_jitter_tol": 0.055,
+    "quest_enabled": 1,
+    "quest_icon_x0": 0.025,
+    "quest_icon_x1": 0.046,
+    "quest_icon_y0": 0.22,
+    "quest_icon_y1": 0.255,
+    "quest_icon_min_cov": 0.21,
+    "quest_x0": 0.046,
+    "quest_x1": 0.185,
+    "quest_y0": 0.222,
+    "quest_y1": 0.288
   }
 }
