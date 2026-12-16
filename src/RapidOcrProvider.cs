@@ -50,13 +50,35 @@ namespace GameTranslator
                 return null;
             }
 
-            string[] pythons = new string[] { "python", "python3", "py" };
+            var pythons = new List<string>();
+            string envPy = Environment.GetEnvironmentVariable("GT_PYTHON");
+            if (string.IsNullOrWhiteSpace(envPy)) envPy = Environment.GetEnvironmentVariable("CU_PYTHON");
+            if (!string.IsNullOrWhiteSpace(envPy) && File.Exists(envPy.Trim())) pythons.Add(envPy.Trim());
+
+            string baseRoot = !string.IsNullOrEmpty(rootDir) ? rootDir : Path.GetDirectoryName(Path.GetDirectoryName(scriptPath));
+            if (!string.IsNullOrEmpty(baseRoot))
+            {
+                string[] venvCandidates = new string[]
+                {
+                    Path.Combine(baseRoot, ".venv", "Scripts", "python.exe"),
+                    Path.Combine(baseRoot, "tools", ".venv", "Scripts", "python.exe")
+                };
+                foreach (var vc in venvCandidates)
+                {
+                    if (File.Exists(vc) && !pythons.Contains(vc)) pythons.Add(vc);
+                }
+            }
+            pythons.Add("python");
+            pythons.Add("py");
+            pythons.Add("python3");
+
+            string effectiveLang = string.IsNullOrWhiteSpace(langTag) ? "ja" : langTag.Trim();
             var errors = new List<string>();
             foreach (var py in pythons)
             {
                 string args = (py == "py")
-                    ? string.Format("-3 -u \"{0}\"", scriptPath)
-                    : string.Format("-u \"{0}\"", scriptPath);
+                    ? string.Format("-3 -u \"{0}\" --lang \"{1}\"", scriptPath, effectiveLang)
+                    : string.Format("-u \"{0}\" --lang \"{1}\"", scriptPath, effectiveLang);
 
                 RapidOcrProvider prov = null;
                 try
@@ -76,6 +98,19 @@ namespace GameTranslator
                     var p = Process.Start(psi);
                     if (p == null) continue;
 
+                    // Drain stderr asynchronously so ONNX/Python warnings never fill the 4KB OS pipe and deadlock
+                    var stderrTail = new Queue<string>();
+                    p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    {
+                        if (string.IsNullOrEmpty(e.Data)) return;
+                        lock (stderrTail)
+                        {
+                            stderrTail.Enqueue(e.Data);
+                            while (stderrTail.Count > 4) stderrTail.Dequeue();
+                        }
+                    };
+                    p.BeginErrorReadLine();
+
                     prov = new RapidOcrProvider
                     {
                         _proc = p,
@@ -83,11 +118,13 @@ namespace GameTranslator
                         _stdout = p.StandardOutput
                     };
 
-                    // Wait up to 12 seconds for ONNX model warm-up handshake
-                    string line = ReadLineWithTimeout(prov._stdout, 12000);
+                    // Wait up to 30 seconds for first-run ONNX model download/warm-up handshake
+                    string line = ReadLineWithTimeout(prov._stdout, 30000);
                     if (string.IsNullOrWhiteSpace(line))
                     {
-                        errors.Add(py + ": startup timeout");
+                        string errSnippet = "";
+                        lock (stderrTail) { if (stderrTail.Count > 0) errSnippet = " | stderr: " + string.Join(" / ", stderrTail.ToArray()); }
+                        errors.Add(py + ": startup timeout" + errSnippet);
                         prov.Dispose();
                         continue;
                     }
@@ -105,7 +142,7 @@ namespace GameTranslator
                 }
             }
 
-            failReason = "RapidOCR 不可用（可執行 pip install rapidocr-onnxruntime pillow；詳情: " + string.Join("; ", errors.ToArray()) + "）";
+            failReason = "RapidOCR 不可用（可執行 pip install rapidocr onnxruntime pillow；詳情: " + string.Join("; ", errors.ToArray()) + "）";
             return null;
         }
 
@@ -135,11 +172,13 @@ namespace GameTranslator
 
                 string req = "{\"png_b64\":\"" + Convert.ToBase64String(pngBytes) + "\"}";
                 _stdin.WriteLine(req);
-                string resp = ReadLineWithTimeout(_stdout, 5000);
+                string resp = ReadLineWithTimeout(_stdout, 15000);
                 if (string.IsNullOrWhiteSpace(resp))
                     throw new TimeoutException("RapidOCR worker timed out.");
 
                 var rep = _ser.Deserialize<WorkerReply>(resp);
+                if (rep != null && !string.IsNullOrEmpty(rep.error))
+                    throw new InvalidOperationException("RapidOCR worker error: " + rep.error);
                 if (rep != null && rep.lines != null)
                     lines.AddRange(rep.lines);
             }

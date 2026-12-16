@@ -53,16 +53,18 @@ namespace GameTranslator
 
                 var watcher = new WatcherService(profile, ocr, store);
 
-                var gateway = new AgentGateway(store);
+                var noteService = new NoteService(store);
+                var gateway = new AgentGateway(store, noteService);
                 gateway.Start();
 
                 var app = new Application();
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                var win = new MainWindow(store, ocr, watcher, gamesDir);
+                var win = new MainWindow(store, ocr, watcher, gamesDir, noteService);
                 app.MainWindow = win;
                 watcher.Start();
                 app.Run(win);
                 gateway.Dispose();
+                noteService.Dispose();
                 ocr.Dispose();
             }
         }
