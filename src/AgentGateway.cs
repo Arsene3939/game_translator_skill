@@ -26,7 +26,9 @@ namespace GameTranslator
         private readonly IpcStore _store;
         private readonly NoteService _noteService;
         private readonly string _ipcDir, _stopFlag, _lastPath, _sessionPath, _speakersPath, _portPath;
+        private const int MaxRequestBodyBytes = 4 * 1024 * 1024;
         private readonly object _gate = new object();
+        private readonly object _inboxLock = new object();
         private readonly int _handoffAfter;
         private readonly int _prewarmAt;
         private TcpListener _listener;
@@ -127,13 +129,26 @@ namespace GameTranslator
                 try
                 {
                     client.NoDelay = true;
+                    client.ReceiveTimeout = 5000;
+                    client.SendTimeout = 10000;
                     var stream = client.GetStream();
                     string requestLine;
                     var headers = ReadHeaders(stream, out requestLine);
                     if (requestLine == null) return;
                     int len = 0;
                     string cl;
-                    if (headers.TryGetValue("content-length", out cl)) int.TryParse(cl, out len);
+                    if (headers.TryGetValue("content-length", out cl))
+                    {
+                        if (!int.TryParse(cl, out len) || len < 0 || len > MaxRequestBodyBytes)
+                        {
+                            byte[] err = Encoding.ASCII.GetBytes(
+                                (len > MaxRequestBodyBytes ? "HTTP/1.1 413 Payload Too Large" : "HTTP/1.1 400 Bad Request") +
+                                "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            stream.Write(err, 0, err.Length);
+                            stream.Flush();
+                            return;
+                        }
+                    }
                     byte[] body = new byte[len];
                     int read = 0;
                     while (read < len)
@@ -241,10 +256,10 @@ namespace GameTranslator
             if (normStyle != "ps" && normStyle != "mcp") normStyle = "bash";
             string retryCmd = normStyle == "mcp"
                 ? "call_mcp_tool(ServerName=\"game-translator\", ToolName=\"gt_next\", Arguments={})"
-                : (normStyle == "ps" ? ("Set-ExecutionPolicy -Scope Process Bypass; & " + Path.Combine(_store.RootDir, "gt.ps1")) : "gt");
+                : (normStyle == "ps" ? ("Set-ExecutionPolicy -Scope Process Bypass; & '" + Path.Combine(_store.RootDir, "gt.ps1").Replace("'", "''") + "'") : "gt");
             string retryStartCmd = normStyle == "mcp"
                 ? "call_mcp_tool(ServerName=\"game-translator\", ToolName=\"gt_next\", Arguments={\"mode\": \"start\"})"
-                : (normStyle == "ps" ? ("Set-ExecutionPolicy -Scope Process Bypass; & " + Path.Combine(_store.RootDir, "gt.ps1") + " start") : "gt start");
+                : (normStyle == "ps" ? ("Set-ExecutionPolicy -Scope Process Bypass; & '" + Path.Combine(_store.RootDir, "gt.ps1").Replace("'", "''") + "' start") : "gt start");
             var sb = new StringBuilder();
             lock (_gate)
             {
@@ -370,28 +385,39 @@ namespace GameTranslator
                     if (!IsConnected(client)) return null; // never consume an event for a dead caller
                     TouchActiveWorker(); // keep heartbeat alive while waiting during player pauses
                 }
-                string[] files = new string[0];
-                try { files = Directory.GetFiles(_store.InboxDir, "event_*.json"); } catch { }
-                if (files.Length > 0)
+                string raw = null;
+                bool disconnected = false;
+                lock (_inboxLock)
                 {
-                    Array.Sort(files, StringComparer.Ordinal);
-                    string picked = files[0];
-                    if (files.Length > 2)
+                    string[] files = new string[0];
+                    try { files = Directory.GetFiles(_store.InboxDir, "event_*.json"); } catch { }
+                    if (files.Length > 0)
                     {
-                        // Player clicked fast and >2 events piled up: skip stale ones so translation stays real-time
-                        picked = files[files.Length - 1];
-                        for (int i = 0; i < files.Length - 1; i++) TryDelete(files[i]);
+                        if (!IsConnected(client))
+                        {
+                            disconnected = true;
+                        }
+                        else
+                        {
+                            Array.Sort(files, StringComparer.Ordinal);
+                            string picked = files[0];
+                            if (files.Length > 2)
+                            {
+                                // Player clicked fast and >2 events piled up: skip stale ones so translation stays real-time
+                                picked = files[files.Length - 1];
+                                for (int i = 0; i < files.Length - 1; i++) TryDelete(files[i]);
+                            }
+                            for (int r = 0; r < 6 && raw == null; r++)
+                            {
+                                try { raw = File.ReadAllText(picked, Encoding.UTF8); }
+                                catch { Thread.Sleep(20); }
+                            }
+                            TryDelete(picked);
+                        }
                     }
-                    if (!IsConnected(client)) return null;
-                    string raw = null;
-                    for (int r = 0; r < 6 && raw == null; r++)
-                    {
-                        try { raw = File.ReadAllText(picked, Encoding.UTF8); }
-                        catch { Thread.Sleep(20); }
-                    }
-                    TryDelete(picked);
-                    if (!string.IsNullOrEmpty(raw)) return raw;
                 }
+                if (disconnected) return null;
+                if (!string.IsNullOrEmpty(raw)) return raw;
                 if (sw.Elapsed.TotalSeconds >= timeoutSec) return null;
                 Thread.Sleep(15);
             }
@@ -616,7 +642,7 @@ namespace GameTranslator
             else if (style == "ps")
             {
                 lines.Add("翻好後執行：");
-                lines.Add("Set-ExecutionPolicy -Scope Process Bypass; & " + Path.Combine(rootDir, "gt.ps1") + " @'");
+                lines.Add("Set-ExecutionPolicy -Scope Process Bypass; & '" + Path.Combine(rootDir, "gt.ps1").Replace("'", "''") + "' @'");
                 lines.Add(tpl);
                 lines.Add("'@");
             }

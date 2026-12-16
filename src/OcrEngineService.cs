@@ -59,7 +59,9 @@ namespace GameTranslator
                 // Keep Windows.Media.Ocr ready as final safety-net fallback
                 InitWinOcr(_langTag);
 
-                // Only initialize neural backends once (translator defaults to Japanese UI)
+                // Intentional design: this repository is built primarily for translating Japanese games (ja -> zh-TW).
+                // Initialize neural backends (OneOCR / RapidOCR) once for Japanese and do NOT tear down/rebuild them
+                // on language-tag changes (only Windows.Media.Ocr above refreshes as a safety-net fallback).
                 if (_oneOcr != null || _rapidOcr != null) return;
 
                 string oneErr;

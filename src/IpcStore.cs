@@ -200,6 +200,7 @@ namespace GameTranslator
             _history.Clear();
             _byId.Clear();
             _deletedIds.Clear();
+            lock (_processedOutbox) { _processedOutbox.Clear(); }
             _currentDialogue = null;
             _currentChoices = null;
             _pendingEventId = 0;
@@ -219,6 +220,7 @@ namespace GameTranslator
             _history.Clear();
             _byId.Clear();
             _deletedIds.Clear();
+            lock (_processedOutbox) { _processedOutbox.Clear(); }
             _currentDialogue = null;
             _currentChoices = null;
             _pendingEventId = 0;
@@ -636,6 +638,7 @@ namespace GameTranslator
                 _history.Clear();
                 _byId.Clear();
                 _deletedIds.Clear();
+                lock (_processedOutbox) { _processedOutbox.Clear(); }
                 _currentDialogue = null;
                 _currentChoices = null;
                 _pendingEventId = 0;
@@ -1559,13 +1562,22 @@ namespace GameTranslator
             {
                 try
                 {
-                    if (!File.Exists(path)) return;
+                    if (!File.Exists(path))
+                    {
+                        lock (_processedOutbox) { _processedOutbox.Remove(path); }
+                        return;
+                    }
                     text = File.ReadAllText(path, Encoding.UTF8);
-                    break;
+                    if (!string.IsNullOrWhiteSpace(text)) break;
                 }
-                catch { System.Threading.Thread.Sleep(25); }
+                catch { }
+                System.Threading.Thread.Sleep(25);
             }
-            if (string.IsNullOrWhiteSpace(text)) return;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                lock (_processedOutbox) { _processedOutbox.Remove(path); }
+                return;
+            }
 
             string fileName = Path.GetFileName(path);
             try { File.Delete(path); } catch { }

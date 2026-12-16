@@ -35,6 +35,7 @@ namespace GameTranslator
     /// </summary>
     public class DirectLlmClient
     {
+        private readonly object _modelsLock = new object();
         private readonly Dictionary<string, string> _resolvedModels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         static DirectLlmClient()
@@ -132,8 +133,11 @@ namespace GameTranslator
             if (!string.IsNullOrWhiteSpace(configured) && !string.Equals(configured, "auto", StringComparison.OrdinalIgnoreCase))
                 return configured;
             string cached;
-            if (_resolvedModels.TryGetValue(baseUrl, out cached) && !string.IsNullOrEmpty(cached))
-                return cached;
+            lock (_modelsLock)
+            {
+                if (_resolvedModels.TryGetValue(baseUrl, out cached) && !string.IsNullOrEmpty(cached))
+                    return cached;
+            }
 
             string raw = HttpGet(baseUrl + "/models", apiKey, 3500);
             var root = JsonUtil.Deserialize<Dictionary<string, object>>(raw);
@@ -146,7 +150,7 @@ namespace GameTranslator
                     if (first != null && first.ContainsKey("id") && first["id"] != null)
                     {
                         string id = first["id"].ToString();
-                        _resolvedModels[baseUrl] = id;
+                        lock (_modelsLock) { _resolvedModels[baseUrl] = id; }
                         return id;
                     }
                 }

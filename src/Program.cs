@@ -13,7 +13,16 @@ namespace GameTranslator
             Native.InitDpi();
 
             bool created;
-            using (var mutex = new Mutex(true, "Global\\GameTranslator_Singleton", out created))
+            Mutex mutex;
+            try
+            {
+                mutex = new Mutex(true, "Global\\GameTranslator_Singleton", out created);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return;
+            }
+            using (mutex)
             {
                 if (!created) return;
 

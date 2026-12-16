@@ -12,6 +12,8 @@ namespace GameTranslator
     /// <summary>
     /// Persistent local open-source neural OCR fallback (RapidOCR / PP-OCRv4 ONNX) via tools/rapidocr_worker.py.
     /// Keeps the ONNX model warm in memory so each OCR call completes in ~60-120ms.
+    /// Note: This repository is primarily built for translating Japanese games (ja -> zh-TW), so the worker
+    /// is intentionally initialized once and not rebuilt on language-tag changes.
     /// </summary>
     internal sealed class RapidOcrProvider : IDisposable
     {

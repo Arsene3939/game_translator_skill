@@ -18,7 +18,10 @@ namespace GameTranslatorMcp
     public static class Program
     {
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+        private static JavaScriptSerializer CreateJson()
+        {
+            return new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+        }
         private static readonly object OutLock = new object();
         private static readonly object ActiveLock = new object();
         private static readonly Dictionary<string, TcpClient> ActiveCalls = new Dictionary<string, TcpClient>();
@@ -63,7 +66,7 @@ namespace GameTranslatorMcp
                 if (line.Length == 0) continue;
 
                 Dictionary<string, object> msg;
-                try { msg = Json.Deserialize<Dictionary<string, object>>(line); }
+                try { msg = CreateJson().Deserialize<Dictionary<string, object>>(line); }
                 catch { continue; }
                 if (msg == null) continue;
 
@@ -454,7 +457,7 @@ namespace GameTranslatorMcp
 
         private static void WriteJson(object obj)
         {
-            string s = Json.Serialize(obj);
+            string s = CreateJson().Serialize(obj);
             lock (OutLock)
             {
                 _stdout.WriteLine(s);
