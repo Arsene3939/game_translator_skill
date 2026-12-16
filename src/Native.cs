@@ -244,10 +244,18 @@ namespace GameTranslator
             return false;
         }
 
+        private static readonly HashSet<string> NonGameTitleOnlyProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
+            "code", "devenv", "windowsterminal", "powershell", "pwsh", "cmd",
+            "explorer", "gametranslator", "discord"
+        };
+
         public static WindowTarget FindTargetWindow(List<string> processNames, List<string> titleContains)
         {
             WindowTarget best = null;
             int bestScore = -1;
+            long bestArea = -1;
 
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
@@ -282,11 +290,15 @@ namespace GameTranslator
                         if (string.Equals(procName, pn, StringComparison.OrdinalIgnoreCase))
                         {
                             procMatch = true;
-                            score += 2;
+                            score += 10;
                             break;
                         }
                     }
                 }
+
+                // Never let browsers, terminals, editors, or our own UI hijack a game via title-only match
+                if (!procMatch && !string.IsNullOrEmpty(procName) && NonGameTitleOnlyProcesses.Contains(procName))
+                    return true;
 
                 bool titleMatch = false;
                 if (titleContains != null && titleContains.Count > 0)
@@ -303,11 +315,6 @@ namespace GameTranslator
                 }
 
                 if (!procMatch && !titleMatch) return true;
-                if (processNames != null && processNames.Count > 0 && titleContains != null && titleContains.Count > 0)
-                {
-                    // Prefer windows matching both, but accept title match if process differs slightly
-                    if (!procMatch && !titleMatch) return true;
-                }
 
                 RECT cr;
                 if (!GetClientRect(hWnd, out cr)) return true;
@@ -319,9 +326,11 @@ namespace GameTranslator
                 POINT pt = new POINT { X = 0, Y = 0 };
                 ClientToScreen(hWnd, ref pt);
 
-                if (score > bestScore)
+                long area = (long)cw * (long)ch;
+                if (score > bestScore || (score == bestScore && area > bestArea))
                 {
                     bestScore = score;
+                    bestArea = area;
                     best = new WindowTarget
                     {
                         Hwnd = hWnd,
@@ -349,6 +358,13 @@ namespace GameTranslator
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetClipboardData(uint uFormat);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsClipboardFormatAvailable(uint format);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
@@ -417,6 +433,52 @@ namespace GameTranslator
             {
                 if (!transferred && hGlobal != IntPtr.Zero)
                     GlobalFree(hGlobal);
+                CloseClipboard();
+            }
+        }
+
+        public static bool HasClipboardUnicodeText()
+        {
+            try { return IsClipboardFormatAvailable(CF_UNICODETEXT); }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Reads plain UTF-16 text directly from the Win32 clipboard with OpenClipboard retries,
+        /// avoiding WPF OLE Clipboard CLIPBRD_E_CANT_OPEN failures.
+        /// </summary>
+        public static string GetClipboardUnicodeText(IntPtr ownerHwnd)
+        {
+            if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return null;
+            bool opened = false;
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                if (OpenClipboard(ownerHwnd))
+                {
+                    opened = true;
+                    break;
+                }
+                System.Threading.Thread.Sleep(15);
+            }
+            if (!opened) return null;
+
+            try
+            {
+                IntPtr hGlobal = GetClipboardData(CF_UNICODETEXT);
+                if (hGlobal == IntPtr.Zero) return null;
+                IntPtr ptr = GlobalLock(hGlobal);
+                if (ptr == IntPtr.Zero) return null;
+                try
+                {
+                    return Marshal.PtrToStringUni(ptr);
+                }
+                finally
+                {
+                    GlobalUnlock(hGlobal);
+                }
+            }
+            finally
+            {
                 CloseClipboard();
             }
         }

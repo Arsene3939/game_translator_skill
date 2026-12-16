@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# gt_note — notebook inline-completion subagent front-end (Claude Code). Usage:
+#   gt_note start                start/reset session, wait for first completion request
+#   gt_note                      wait for next completion request
+#   gt_note --id <id> "<text>"   submit completion for request <id>, then wait for next
+#   gt_note --id <id> <<'E'      submit multi-line completion via stdin, then wait for next
+#   completion text
+#   E
+#   gt_note idle                 (run_in_background) wait with no time limit at zero token cost; stashes the
+#                                next request in state/ipc/note_pending.txt, which the next `gt_note` prints
+# Talks directly to GameTranslator.exe's resident loopback endpoint (AgentGateway /gt_note).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -z "$GT_DIR" ] && [ -f ~/.gt_test_dir ] && GT_DIR=$(cat ~/.gt_test_dir)
+DIR="${GT_DIR:-$SCRIPT_DIR}"
+WAIT="${GT_NOTE_WAIT:-100}"
+IDLE_WAIT="${GT_NOTE_IDLE_WAIT:-86400}"
+mode=next
+req_id=0
+reply=""
+idle=0
+pending="$DIR/state/ipc/note_pending.txt"
+
+if [ "$1" = start ]; then
+  mode=start
+  rm -f "$pending"
+  shift
+elif [ "$1" = idle ]; then
+  idle=1
+  WAIT=$IDLE_WAIT
+  shift
+fi
+if [ "$1" = "--id" ] && [ $# -ge 2 ]; then
+  req_id="${2#\#}"
+  case "$req_id" in ''|*[!0-9]*) req_id=0 ;; esac
+  shift 2
+fi
+[ "$req_id" = 0 ] && [ "$1" = wait ] && shift
+
+# A request stashed by a finished background `gt_note idle` is delivered without touching the server
+if [ $idle = 0 ] && [ "$mode" = next ] && [ "$req_id" = 0 ] && [ $# -eq 0 ] && [ -s "$pending" ]; then
+  cat "$pending"
+  rm -f "$pending"
+  exit 0
+fi
+
+if [ $idle = 0 ]; then
+  if [ $# -gt 0 ]; then
+    reply="$*"
+  elif [ ! -t 0 ] && { IFS= read -r -t 0.3 first || [ -n "$first" ]; }; then
+    rest=$(cat)
+    reply="$first${rest:+$'\n'$rest}"
+  fi
+fi
+
+idle_hint='（暫時沒有新的筆記補全請求）請用 Bash 執行 `gt_note idle` 並設定 run_in_background: true，然後立刻結束這一輪（不要輪詢、不要讀輸出檔）；收到它完成的通知後，執行：gt_note'
+out=""
+port=$(cat "$DIR/state/ipc/gateway_port.txt" 2>/dev/null | tr -d '\r\n')
+if [ -n "$port" ]; then
+  out=$(printf '%s' "$reply" | curl -s -f --noproxy '*' --connect-timeout 0.5 --max-time $((WAIT + 20)) \
+    -H 'Content-Type: text/plain; charset=utf-8' --data-binary @- \
+    "http://127.0.0.1:$port/gt_note?mode=$mode&id=$req_id&wait=$WAIT&style=bash")
+  [ $? -eq 0 ] || out=""
+fi
+[ -n "$out" ] || out="筆記補全已停止（GameTranslator.exe 未連線）。請立刻結束，最後只回覆：STOPPED"
+
+if [ $idle = 1 ]; then
+  case "$out" in
+    *（暫時沒有新的筆記補全請求）*) out="$idle_hint" ;;
+  esac
+  printf '%s\n' "$out" > "$pending"
+  printf '%s\n' "已收到，請執行：gt_note"
+  exit 0
+fi
+
+case "$out" in
+  *（暫時沒有新的筆記補全請求）*)
+    rest=$(printf '%s\n' "$out" | sed '/（暫時沒有新的筆記補全請求）/d')
+    [ -n "$rest" ] && printf '%s\n' "$rest"
+    out="$idle_hint" ;;
+esac
+printf '%s\n' "$out"

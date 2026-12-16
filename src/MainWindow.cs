@@ -652,6 +652,7 @@ namespace GameTranslator
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
+            AttachSafeCopyHandler(_snipQuestionBox);
             _snipQuestionBox.TextChanged += delegate
             {
                 _snipPlaceholder.Visibility = string.IsNullOrEmpty(_snipQuestionBox.Text) ? Visibility.Visible : Visibility.Collapsed;
@@ -2363,6 +2364,8 @@ namespace GameTranslator
                 Padding = new Thickness(5, 4, 5, 4),
                 AcceptsReturn = true,
                 AcceptsTab = false,
+                IsUndoEnabled = true,
+                UndoLimit = 100,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
@@ -2505,13 +2508,6 @@ namespace GameTranslator
                 _noteStatusText.Foreground = AccentGreen;
                 return;
             }
-            BackendOption b = _store.ActiveBackend;
-            if (b != null && b.mode == "openai_http")
-            {
-                _noteStatusText.Text = "● 本地 AI 補全";
-                _noteStatusText.Foreground = AccentCyan;
-                return;
-            }
             _noteStatusText.Text = "Tab 補全 · Ctrl+Enter 送出";
             _noteStatusText.Foreground = TextMuted;
         }
@@ -2575,13 +2571,14 @@ namespace GameTranslator
         private void OnNoteInputPreviewKeyDown(object sender, KeyEventArgs e)
         {
             Key key = (e.Key == Key.System) ? e.SystemKey : e.Key;
-            if (key == Key.Tab && !_noteImeComposing && _noteGhostSuffix.Length > 0)
+            ModifierKeys mods = Keyboard.Modifiers;
+            if (key == Key.Tab && mods == ModifierKeys.None && !_noteImeComposing && _noteGhostSuffix.Length > 0)
             {
                 e.Handled = true;
                 AcceptNoteGhost();
                 return;
             }
-            if (key == Key.Escape && _noteGhostSuffix.Length > 0)
+            if (key == Key.Escape && mods == ModifierKeys.None && _noteGhostSuffix.Length > 0)
             {
                 e.Handled = true;
                 ClearNoteGhost();
@@ -2589,14 +2586,13 @@ namespace GameTranslator
                 UpdateNoteStatusHint();
                 return;
             }
-            if (key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            if (key == Key.Enter && mods == ModifierKeys.Control)
             {
                 e.Handled = true;
                 SubmitNote();
                 return;
             }
-            if ((key == Key.Oem5 && (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt) ||
-                (key == Key.Space && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control))
+            if (key == Key.Oem5 && mods == ModifierKeys.Alt)
             {
                 e.Handled = true;
                 _noteDebounceTimer.Stop();
@@ -2614,10 +2610,20 @@ namespace GameTranslator
             try
             {
                 int caret = _noteInputBox.CaretIndex;
-                string cur = _noteInputBox.Text ?? "";
-                string next = cur.Insert(caret, add);
-                _noteInputBox.Text = next;
-                _noteInputBox.CaretIndex = caret + add.Length;
+                _noteInputBox.BeginChange();
+                try
+                {
+                    _noteInputBox.SelectionStart = caret;
+                    _noteInputBox.SelectionLength = 0;
+                    _noteInputBox.SelectedText = add;
+                    _noteInputBox.SelectionLength = 0;
+                    _noteInputBox.CaretIndex = caret + add.Length;
+                }
+                finally
+                {
+                    _noteInputBox.EndChange();
+                }
+                string next = _noteInputBox.Text ?? "";
                 _noteLastText = next;
                 _notePlaceholder.Visibility = next.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
@@ -2641,9 +2647,7 @@ namespace GameTranslator
             string prefix = text;
             string suffix = "";
 
-            bool hasBackend = _noteService.IsWorkerActive ||
-                (_store.ActiveBackend != null && _store.ActiveBackend.mode == "openai_http");
-            if (hasBackend)
+            if (_noteService.IsWorkerActive)
             {
                 _noteStatusText.Text = "補全中…";
                 _noteStatusText.Foreground = AccentCyan;
@@ -2742,25 +2746,119 @@ namespace GameTranslator
         private void AttachSafeCopyHandler(TextBox tb)
         {
             if (tb == null) return;
-            CommandManager.AddPreviewExecutedHandler(tb, new ExecutedRoutedEventHandler(delegate(object sender, ExecutedRoutedEventArgs e)
+            CommandManager.AddPreviewCanExecuteHandler(tb, new CanExecuteRoutedEventHandler(delegate(object sender, CanExecuteRoutedEventArgs e)
             {
+                var box = sender as TextBox;
+                if (box == null) return;
                 if (e.Command == ApplicationCommands.Copy)
                 {
-                    var box = sender as TextBox;
-                    if (box != null && !string.IsNullOrEmpty(box.SelectedText))
+                    e.CanExecute = !string.IsNullOrEmpty(box.SelectedText);
+                    e.Handled = true;
+                }
+                else if (e.Command == ApplicationCommands.Cut)
+                {
+                    e.CanExecute = !box.IsReadOnly && !string.IsNullOrEmpty(box.SelectedText);
+                    e.Handled = true;
+                }
+                else if (e.Command == ApplicationCommands.Paste)
+                {
+                    e.CanExecute = !box.IsReadOnly && HasClipboardTextSafe();
+                    e.Handled = true;
+                }
+            }));
+            CommandManager.AddPreviewExecutedHandler(tb, new ExecutedRoutedEventHandler(delegate(object sender, ExecutedRoutedEventArgs e)
+            {
+                var box = sender as TextBox;
+                if (box == null) return;
+                if (e.Command == ApplicationCommands.Copy)
+                {
+                    if (!string.IsNullOrEmpty(box.SelectedText))
                     {
                         CopySafe(box.SelectedText);
+                        e.Handled = true;
+                    }
+                }
+                else if (e.Command == ApplicationCommands.Cut)
+                {
+                    if (!box.IsReadOnly && !string.IsNullOrEmpty(box.SelectedText))
+                    {
+                        if (CopySafe(box.SelectedText))
+                        {
+                            box.BeginChange();
+                            try
+                            {
+                                box.SelectedText = "";
+                            }
+                            finally
+                            {
+                                box.EndChange();
+                            }
+                        }
+                        e.Handled = true;
+                    }
+                }
+                else if (e.Command == ApplicationCommands.Paste)
+                {
+                    if (!box.IsReadOnly)
+                    {
+                        string clip = PasteSafe();
+                        if (!string.IsNullOrEmpty(clip))
+                        {
+                            if (!box.AcceptsReturn)
+                                clip = clip.Replace("\r\n", " ").Replace("\r", " ").Replace("\n", " ");
+                            box.BeginChange();
+                            try
+                            {
+                                box.SelectedText = clip;
+                                int end = box.SelectionStart + box.SelectionLength;
+                                box.SelectionLength = 0;
+                                box.CaretIndex = end;
+                            }
+                            finally
+                            {
+                                box.EndChange();
+                            }
+                        }
                         e.Handled = true;
                     }
                 }
             }));
         }
 
-        private void CopySafe(string text)
+        private bool HasClipboardTextSafe()
         {
-            if (string.IsNullOrEmpty(text)) return;
+            if (Native.HasClipboardUnicodeText()) return true;
+            try { return Clipboard.ContainsText(); }
+            catch { return false; }
+        }
+
+        private string PasteSafe()
+        {
             IntPtr owner = _hwndSource != null ? _hwndSource.Handle : IntPtr.Zero;
-            if (Native.SetClipboardUnicodeText(text, owner)) return;
+            string win32 = Native.GetClipboardUnicodeText(owner);
+            if (win32 != null) return win32;
+
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                try
+                {
+                    if (Clipboard.ContainsText())
+                        return Clipboard.GetText();
+                    return null;
+                }
+                catch
+                {
+                    System.Threading.Thread.Sleep(20);
+                }
+            }
+            return null;
+        }
+
+        private bool CopySafe(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            IntPtr owner = _hwndSource != null ? _hwndSource.Handle : IntPtr.Zero;
+            if (Native.SetClipboardUnicodeText(text, owner)) return true;
 
             for (int attempt = 0; attempt < 4; attempt++)
             {
@@ -2768,13 +2866,14 @@ namespace GameTranslator
                 {
                     Clipboard.Clear();
                     Clipboard.SetDataObject(text, true);
-                    return;
+                    return true;
                 }
                 catch
                 {
                     System.Threading.Thread.Sleep(20);
                 }
             }
+            return false;
         }
 
         private static SolidColorBrush BrushHex(byte r, byte g, byte b)

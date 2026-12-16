@@ -191,6 +191,23 @@ $claudeBody
   Write-Host "Installed Claude Code agent  : $claudeAgentsDir\gt-translator.md" -ForegroundColor Green
 }
 
+$claudeNoterFile = Join-Path $root 'prompts\claude_noter.md'
+if (Test-Path $claudeNoterFile) {
+  $claudeNoterBody = [IO.File]::ReadAllText($claudeNoterFile, $utf8NoBom)
+  $claudeNoterMd = @"
+---
+name: gt-noter
+description: Inline notebook auto-completion engine for the game-translator skill ($root). Runs ``gt_note`` in a loop to provide VS Code-style inline ghost text completions tailored to the user's notebook format.
+tools: Bash
+model: haiku
+---
+
+$claudeNoterBody
+"@
+  [IO.File]::WriteAllText((Join-Path $claudeAgentsDir 'gt-noter.md'), $claudeNoterMd, $utf8NoBom)
+  Write-Host "Installed Claude Code agent  : $claudeAgentsDir\gt-noter.md" -ForegroundColor Green
+}
+
 # 6. Install portable `gt` bash shim for Claude Code (~/.local/bin/gt)
 $gtSrc = Join-Path $root 'gt'
 if (Test-Path $gtSrc) {
@@ -202,6 +219,18 @@ if (Test-Path $gtSrc) {
   $gtDst = Join-Path $localBin 'gt'
   [IO.File]::WriteAllText($gtDst, $gtText, $utf8NoBom)
   Write-Host "Installed Claude `gt` shim    : $gtDst" -ForegroundColor Green
+}
+
+$gtNoteSrc = Join-Path $root 'gt_note'
+if (Test-Path $gtNoteSrc) {
+  $localBin = Join-Path $env:USERPROFILE '.local\bin'
+  New-Item -ItemType Directory -Force $localBin | Out-Null
+  $rootSlash = $root -replace '\\', '/'
+  $gtNoteText = ([IO.File]::ReadAllText($gtNoteSrc, $utf8NoBom)).Replace('${GT_DIR:-$SCRIPT_DIR}', '${GT_DIR:-' + $rootSlash + '}')
+  $gtNoteText = $gtNoteText -replace "`r`n", "`n"
+  $gtNoteDst = Join-Path $localBin 'gt_note'
+  [IO.File]::WriteAllText($gtNoteDst, $gtNoteText, $utf8NoBom)
+  Write-Host "Installed Claude ``gt_note`` shim: $gtNoteDst" -ForegroundColor Green
 }
 
 Write-Host ''
