@@ -244,10 +244,18 @@ namespace GameTranslator
             return false;
         }
 
+        private static readonly HashSet<string> NonGameTitleOnlyProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
+            "code", "devenv", "windowsterminal", "powershell", "pwsh", "cmd",
+            "explorer", "gametranslator", "discord"
+        };
+
         public static WindowTarget FindTargetWindow(List<string> processNames, List<string> titleContains)
         {
             WindowTarget best = null;
             int bestScore = -1;
+            long bestArea = -1;
 
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
@@ -282,11 +290,15 @@ namespace GameTranslator
                         if (string.Equals(procName, pn, StringComparison.OrdinalIgnoreCase))
                         {
                             procMatch = true;
-                            score += 2;
+                            score += 10;
                             break;
                         }
                     }
                 }
+
+                // Never let browsers, terminals, editors, or our own UI hijack a game via title-only match
+                if (!procMatch && !string.IsNullOrEmpty(procName) && NonGameTitleOnlyProcesses.Contains(procName))
+                    return true;
 
                 bool titleMatch = false;
                 if (titleContains != null && titleContains.Count > 0)
@@ -303,11 +315,6 @@ namespace GameTranslator
                 }
 
                 if (!procMatch && !titleMatch) return true;
-                if (processNames != null && processNames.Count > 0 && titleContains != null && titleContains.Count > 0)
-                {
-                    // Prefer windows matching both, but accept title match if process differs slightly
-                    if (!procMatch && !titleMatch) return true;
-                }
 
                 RECT cr;
                 if (!GetClientRect(hWnd, out cr)) return true;
@@ -319,9 +326,11 @@ namespace GameTranslator
                 POINT pt = new POINT { X = 0, Y = 0 };
                 ClientToScreen(hWnd, ref pt);
 
-                if (score > bestScore)
+                long area = (long)cw * (long)ch;
+                if (score > bestScore || (score == bestScore && area > bestArea))
                 {
                     bestScore = score;
+                    bestArea = area;
                     best = new WindowTarget
                     {
                         Hwnd = hWnd,
