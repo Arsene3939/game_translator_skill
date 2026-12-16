@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# gt_note — notebook inline-completion subagent front-end (Claude Code). Usage:
+#   gt_note start                start/reset session, wait for first completion request
+#   gt_note                      wait for next completion request
+#   gt_note --id <id> "<text>"   submit completion for request <id>, then wait for next
+#   gt_note --id <id> <<'E'      submit multi-line completion via stdin, then wait for next
+#   completion text
+#   E
+# Talks directly to GameTranslator.exe's resident loopback endpoint (AgentGateway /gt_note).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -z "$GT_DIR" ] && [ -f ~/.gt_test_dir ] && GT_DIR=$(cat ~/.gt_test_dir)
+DIR="${GT_DIR:-$SCRIPT_DIR}"
+WAIT="${GT_NOTE_WAIT:-45}"
+mode=next
+req_id=0
+reply=""
+
+if [ "$1" = start ]; then
+  mode=start
+  shift
+fi
+if [ "$1" = "--id" ] && [ $# -ge 2 ]; then
+  req_id="${2#\#}"
+  case "$req_id" in ''|*[!0-9]*) req_id=0 ;; esac
+  shift 2
+fi
+[ "$req_id" = 0 ] && [ "$1" = wait ] && shift
+if [ $# -gt 0 ]; then
+  reply="$*"
+elif [ ! -t 0 ] && { IFS= read -r -t 0.3 first || [ -n "$first" ]; }; then
+  rest=$(cat)
+  reply="$first${rest:+$'\n'$rest}"
+fi
+
+port=$(cat "$DIR/state/ipc/gateway_port.txt" 2>/dev/null | tr -d '\r\n')
+if [ -n "$port" ]; then
+  out=$(printf '%s' "$reply" | curl -s -f --noproxy '*' --connect-timeout 0.5 --max-time $((WAIT + 20)) \
+    -H 'Content-Type: text/plain; charset=utf-8' --data-binary @- \
+    "http://127.0.0.1:$port/gt_note?mode=$mode&id=$req_id&wait=$WAIT&style=bash")
+  if [ $? -eq 0 ] && [ -n "$out" ]; then
+    printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+
+printf '%s\n' "筆記補全已停止（GameTranslator.exe 未連線）。請立刻結束，最後只回覆：STOPPED"

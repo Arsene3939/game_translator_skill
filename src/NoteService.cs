@@ -16,8 +16,8 @@ namespace GameTranslator
 
     /// <summary>
     /// Manages the user's notebook file (append + tail style snapshot) and coordinates
-    /// inline ghost-text AI completions via either an independent resident subagent (`gt-noter`
-    /// polling /gt_note) or DirectLlmClient when an openai_http backend is active.
+    /// inline ghost-text AI completions via an independent resident subagent (`gt-noter`
+    /// polling /gt_note over MCP or bash).
     /// </summary>
     public class NoteService : IDisposable
     {
@@ -38,7 +38,6 @@ namespace GameTranslator
         }
 
         private readonly IpcStore _store;
-        private readonly DirectLlmClient _directLlm = new DirectLlmClient();
         private readonly string _stopFlag;
         private readonly object _gate = new object();
 
@@ -225,74 +224,28 @@ namespace GameTranslator
         }
 
         /// <summary>
-        /// Queues an inline completion request (latest-wins). Dispatches to resident gt-noter worker
-        /// when active, or falls back to DirectLlmClient if an openai_http backend is selected.
+        /// Queues an inline completion request (latest-wins) for the resident gt-noter subagent.
         /// </summary>
         public int RequestCompletion(string prefix, string suffix)
         {
             if (string.IsNullOrWhiteSpace(prefix)) return 0;
 
             int reqId;
-            string path;
-            bool workerAlive;
             string gameRef = FindMatchingGameContext(prefix);
-            BackendOption backend = _store.ActiveBackend;
-            bool useDirectHttp = false;
 
             lock (_gate)
             {
                 reqId = _nextReqId++;
                 _latestReqId = reqId;
-                path = _notebookPath;
-                workerAlive = _hasActiveWorker && SecondsSinceActive() < ActiveStaleSec;
-                useDirectHttp = (!workerAlive && backend != null && backend.mode == "openai_http");
-                if (!useDirectHttp)
+                _pendingReq = new PendingRequest
                 {
-                    _pendingReq = new PendingRequest
-                    {
-                        Id = reqId,
-                        Prefix = prefix,
-                        Suffix = suffix ?? "",
-                        GameRef = gameRef,
-                        FilePath = path
-                    };
-                    Monitor.PulseAll(_gate);
-                }
-                else
-                {
-                    _pendingReq = null;
-                }
-            }
-
-            if (useDirectHttp)
-            {
-                if (backend != null && backend.mode == "openai_http")
-                {
-                    int capturedId = reqId;
-                    string capturedPrefix = prefix;
-                    string capturedSuffix = suffix ?? "";
-                    string capturedPath = path;
-                    string capturedGameRef = gameRef;
-                    ThreadPool.QueueUserWorkItem(delegate
-                    {
-                        try
-                        {
-                            string snap = ReadTailSnapshot(capturedPath, MaxSnapshotEntries, MaxSnapshotChars);
-                            string comp = _directLlm.CompleteNote(backend, snap, capturedGameRef, capturedPrefix, capturedSuffix) ?? "";
-                            bool isCurrent;
-                            lock (_gate) { isCurrent = (capturedId == _latestReqId); }
-                            if (isCurrent)
-                            {
-                                var h = CompletionReceived;
-                                if (h != null) h(new NoteCompletionEventArgs { RequestId = capturedId, Prefix = capturedPrefix, Completion = comp });
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _store.Log("NoteService DirectLlm completion error: " + ex.Message);
-                        }
-                    });
-                }
+                    Id = reqId,
+                    Prefix = prefix,
+                    Suffix = suffix ?? "",
+                    GameRef = gameRef,
+                    FilePath = _notebookPath
+                };
+                Monitor.PulseAll(_gate);
             }
 
             return reqId;
@@ -387,7 +340,7 @@ namespace GameTranslator
                             EmitWorkerStatusAsync(false);
                             return string.Format("已完成本輪 {0} 次筆記補全。請立刻結束交棒給下一班，最後只回覆：NOTE_HANDOFF_NEEDED", _activeCount);
                         }
-                        if (!_prewarmSent && _activeCount >= prewarmAt)
+                        if (normStyle == "mcp" && !_prewarmSent && _activeCount >= prewarmAt)
                         {
                             _prewarmSent = true;
                             sb.AppendLine(string.Format("【換班預告】本輪已補全 {0}/{1} 次：請先用 send_message 傳送「NOTE_HANDOFF_PREWARM」給主 Agent（只傳這一次、絕對不要結束），然後照常繼續補全！", _activeCount, handoffAfter));
@@ -431,7 +384,7 @@ namespace GameTranslator
                     if (sw.Elapsed.TotalSeconds >= waitSec)
                     {
                         TouchActiveWorker();
-                        sb.Append("（暫時沒有新的筆記補全請求）請再呼叫：" + retryCmd);
+                        sb.Append((normStyle == "mcp" ? "（暫時沒有新的筆記補全請求）請再呼叫：" : "（暫時沒有新的筆記補全請求）請再執行：") + retryCmd);
                         return sb.ToString();
                     }
                     TouchActiveWorker();

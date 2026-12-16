@@ -350,6 +350,13 @@ namespace GameTranslator
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetClipboardData(uint uFormat);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsClipboardFormatAvailable(uint format);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
 
@@ -417,6 +424,52 @@ namespace GameTranslator
             {
                 if (!transferred && hGlobal != IntPtr.Zero)
                     GlobalFree(hGlobal);
+                CloseClipboard();
+            }
+        }
+
+        public static bool HasClipboardUnicodeText()
+        {
+            try { return IsClipboardFormatAvailable(CF_UNICODETEXT); }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Reads plain UTF-16 text directly from the Win32 clipboard with OpenClipboard retries,
+        /// avoiding WPF OLE Clipboard CLIPBRD_E_CANT_OPEN failures.
+        /// </summary>
+        public static string GetClipboardUnicodeText(IntPtr ownerHwnd)
+        {
+            if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return null;
+            bool opened = false;
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                if (OpenClipboard(ownerHwnd))
+                {
+                    opened = true;
+                    break;
+                }
+                System.Threading.Thread.Sleep(15);
+            }
+            if (!opened) return null;
+
+            try
+            {
+                IntPtr hGlobal = GetClipboardData(CF_UNICODETEXT);
+                if (hGlobal == IntPtr.Zero) return null;
+                IntPtr ptr = GlobalLock(hGlobal);
+                if (ptr == IntPtr.Zero) return null;
+                try
+                {
+                    return Marshal.PtrToStringUni(ptr);
+                }
+                finally
+                {
+                    GlobalUnlock(hGlobal);
+                }
+            }
+            finally
+            {
                 CloseClipboard();
             }
         }
