@@ -33,7 +33,7 @@ Local zero-dependency real-time game story translation system designed for **bot
 | `tools\lock.ps1` | Cross-agent mutex (`acquire\|release\|status <name> <owner>`). When several agents calibrate games in parallel: hold `desktop` around each activate/act/screenshot burst, hold `gtexe` while building or live-testing `GameTranslator.exe` |
 | `start_translator.bat` | Standalone launcher (double-click to open Companion UI without `computer-use`; run as Admin for elevated games) |
 | `install.ps1` | Portable installer that registers this skill for both Gemini & Claude Code and verifies Windows OCR languages |
-| `task_timer.ps1` & `statusline_usage.ps1` | Session timer & subscription usage delta (`state\usage.json`) for mandatory end-of-task wrap-up reports (5h / weekly % consumed) |
+| `task_timer.ps1`, `statusline_usage.ps1` & `agy_usage.ps1` | Session timer & subscription usage delta (`state\usage.json`) for mandatory end-of-task wrap-up reports (5h / weekly % consumed; supports both Claude Code `statusLine` and Antigravity `agy usage --json`) |
 | `state\current.json` | Live current dialogue, active choices, active archive path, watcher status |
 | `state\archives\<game>_<ts>.jsonl` | Resumable per-session story logs (on launch or game switch, UI shows a log picker to resume an existing archive or start a fresh one; empty sessions never create placeholder files; switchable & renamable in UI) |
 | `state\pinned.json` | Latest **Snip & Ask (`Win+Shift+Q`)** capture or Backlog pinned line (includes `ocr_text`, `image_path`, `question`, and surrounding dialogue context!) |
@@ -190,3 +190,4 @@ Whenever the user asks about the current dialogue, a previous line, choices, or 
       ```
     - **Other agents (Antigravity / Gemini, Codex, etc.)**: if your agent has no entry in the list below, check whether a CLI/status command, local cache/log file, or status-line hook exists to read plan usage into the same `state\usage.json` shape (`{ts, five_hour:{used_percentage, resets_at}, seven_day:{used_percentage, resets_at}}`), ask the user for any required environment/CLI setup or permissions, test it, and record your entry below (or explicitly note that no reliable source exists and usage = `N/A`):
       - Claude Code: `statusline_usage.ps1` as `statusLine` in `~/.claude/settings.json`.
+      - Antigravity (`agy`): `agy_usage.ps1` queries `agy usage --json` and writes `state\usage.json` (auto-called by `task_timer.ps1` on `-Start`/`-End`/`-Report` whenever `ANTIGRAVITY_*` env vars are present; converts `remaining_fraction` to `used_percentage`, auto-selects the active model group from `settings.json`, and records all groups so cross-group consumption is reported too; override with `-Source agy|file` or `-Group <name>`).
