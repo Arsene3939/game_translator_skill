@@ -72,7 +72,7 @@ namespace GameTranslator
 
         public bool IsPaused { get { return _paused; } }
         public bool IsHoldingCapture { get { return _holdCapture; } }
-        public GameProfile Profile { get { return _profile; } }
+        public GameProfile Profile { get { lock (_configLock) { return _profile; } } }
 
         public WatcherService(GameProfile profile, OcrEngineService ocr, IpcStore store)
         {
@@ -233,8 +233,8 @@ namespace GameTranslator
                                 curDetector = _detector;
                             }
                             var snap = curDetector.Analyze(frame, curProfile);
-                            ProcessDialogue(frame, snap, nowMs, forced);
-                            ProcessChoices(frame, snap, nowMs, forced);
+                            ProcessDialogue(frame, snap, curProfile, nowMs, forced);
+                            ProcessChoices(frame, snap, curProfile, nowMs, forced);
 
                             if (snap.HasDialogue)
                             {
@@ -290,7 +290,7 @@ namespace GameTranslator
             _wgc.Dispose();
         }
 
-        private void ProcessDialogue(Bitmap frame, DetectionSnapshot snap, long nowMs, bool forced)
+        private void ProcessDialogue(Bitmap frame, DetectionSnapshot snap, GameProfile profile, long nowMs, bool forced)
         {
             if (!snap.HasDialogue)
             {
@@ -300,11 +300,11 @@ namespace GameTranslator
 
             if (forced)
             {
-                RunDialogueOcr(frame, snap, true);
+                RunDialogueOcr(frame, snap, profile, true);
                 return;
             }
 
-            double jitterTol = _profile.Cfg("sig_jitter_tol", 0.0);
+            double jitterTol = profile.Cfg("sig_jitter_tol", 0.0);
             bool sameAsLastSig = (snap.DialogueSignature == _lastDlgSig)
                 || (jitterTol > 0 && !string.IsNullOrEmpty(_lastDlgSig)
                     && SignaturesEffectivelyEqual(_lastDlgSig, snap.DialogueSignature, jitterTol)
@@ -330,9 +330,9 @@ namespace GameTranslator
                     _pendingDlgWhiteCount = snap.DialogueWhiteCount;
                     _pendingDlgSinceMs = nowMs;
                 }
-                else if (nowMs - _pendingDlgSinceMs >= _profile.settle_ms)
+                else if (nowMs - _pendingDlgSinceMs >= profile.settle_ms)
                 {
-                    RunDialogueOcr(frame, snap, false);
+                    RunDialogueOcr(frame, snap, profile, false);
                 }
             }
         }
@@ -399,7 +399,7 @@ namespace GameTranslator
             snap.BinarizeMasks.Clear();
         }
 
-        private void RunDialogueOcr(Bitmap frame, DetectionSnapshot snap, bool forced)
+        private void RunDialogueOcr(Bitmap frame, DetectionSnapshot snap, GameProfile profile, bool forced)
         {
             ApplyLegacyBinarizeIfNeeded(frame, snap);
             _lastDlgSig = snap.DialogueSignature;
@@ -408,8 +408,8 @@ namespace GameTranslator
 
             var client = new Rectangle(0, 0, frame.Width, frame.Height);
             // Detectors may override the ROIs per frame (games with several dialogue layouts)
-            Rectangle spkRect = !snap.SpeakerRoi.IsEmpty ? Rectangle.Intersect(snap.SpeakerRoi, client) : _profile.rois.speaker.ToPixels(client);
-            Rectangle dlgRect = !snap.DialogueRoi.IsEmpty ? Rectangle.Intersect(snap.DialogueRoi, client) : _profile.rois.dialogue.ToPixels(client);
+            Rectangle spkRect = !snap.SpeakerRoi.IsEmpty ? Rectangle.Intersect(snap.SpeakerRoi, client) : profile.rois.speaker.ToPixels(client);
+            Rectangle dlgRect = !snap.DialogueRoi.IsEmpty ? Rectangle.Intersect(snap.DialogueRoi, client) : profile.rois.dialogue.ToPixels(client);
             if (dlgRect.Width <= 0 || dlgRect.Height <= 0) return;
 
             string speaker = "";
@@ -423,20 +423,20 @@ namespace GameTranslator
             {
                 using (var spkBmp = frame.Clone(spkRect, frame.PixelFormat))
                 {
-                    speaker = _ocr.RecognizeText(spkBmp, Math.Max(140, _profile.ocr_target_height / 2), " ");
+                    speaker = _ocr.RecognizeText(spkBmp, Math.Max(140, profile.ocr_target_height / 2), " ");
                 }
             }
             using (var dlgBmp = frame.Clone(dlgRect, frame.PixelFormat))
             {
-                body = _ocr.RecognizeText(dlgBmp, _profile.ocr_target_height, "\n");
+                body = _ocr.RecognizeText(dlgBmp, profile.ocr_target_height, "\n");
             }
 
             // Strip trailing UI prompt artifacts like "Space" if accidentally inside ROI
             body = StripUiArtifacts(body);
             speaker = StripUiArtifacts(speaker);
 
-            bool isJa = _profile != null && !string.IsNullOrEmpty(_profile.source_lang)
-                && _profile.source_lang.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
+            bool isJa = profile != null && !string.IsNullOrEmpty(profile.source_lang)
+                && profile.source_lang.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
             if (isJa)
             {
                 body = FilterNonJapaneseNoiseLines(body);
@@ -447,15 +447,15 @@ namespace GameTranslator
             if (string.IsNullOrWhiteSpace(body)) return;
             if (isJa)
             {
-                double minJpRatio = _profile.Cfg("dialogue_min_jp_ratio", 0.45);
-                int minJpChars = Math.Max(1, (int)_profile.Cfg("dialogue_min_jp_chars", 2));
+                double minJpRatio = profile.Cfg("dialogue_min_jp_ratio", 0.45);
+                int minJpChars = Math.Max(1, (int)profile.Cfg("dialogue_min_jp_chars", 2));
                 if (!LooksLikeJapaneseText(body, minJpChars, minJpRatio)) return;
             }
 
             // Deduplicate on dialogue body so speaker-area scanline/cursor jitter never logs the same line twice.
             // Also guard against tiny background/film-grain jitter re-OCRing the same line with ellipsis/dakuten noise.
             string key = NormalizeKey(body);
-            double simThresh = _profile.Cfg("text_dedupe_sim", 0.72);
+            double simThresh = profile.Cfg("text_dedupe_sim", 0.72);
             bool sameAsLast = (key == _lastEmittedDlgKey)
                 || (!string.IsNullOrEmpty(_lastEmittedDlgKey)
                     && !BodySignatureChangedSignificantly(_lastEmittedDlgSig, snap.DialogueSignature, 0.02)
@@ -479,9 +479,9 @@ namespace GameTranslator
             if (h != null) h(ev, skipTrans);
         }
 
-        private void ProcessChoices(Bitmap frame, DetectionSnapshot snap, long nowMs, bool forced)
+        private void ProcessChoices(Bitmap frame, DetectionSnapshot snap, GameProfile profile, long nowMs, bool forced)
         {
-            int clearFrames = Math.Max(3, (int)_profile.Cfg("choice_clear_frames", 8));
+            int clearFrames = Math.Max(3, (int)profile.Cfg("choice_clear_frames", 8));
             if (!snap.HasChoices || snap.ChoiceRects.Count == 0)
             {
                 _pendingChoiceSig = "";
@@ -506,7 +506,7 @@ namespace GameTranslator
 
             if (forced)
             {
-                RunChoicesOcr(frame, snap, true, nowMs);
+                RunChoicesOcr(frame, snap, profile, true, nowMs);
                 return;
             }
 
@@ -517,14 +517,14 @@ namespace GameTranslator
                     _pendingChoiceSig = snap.ChoicesSignature;
                     _pendingChoiceSinceMs = nowMs;
                 }
-                else if (nowMs - _pendingChoiceSinceMs >= Math.Max(100, _profile.settle_ms - 20))
+                else if (nowMs - _pendingChoiceSinceMs >= Math.Max(100, profile.settle_ms - 20))
                 {
-                    RunChoicesOcr(frame, snap, false, nowMs);
+                    RunChoicesOcr(frame, snap, profile, false, nowMs);
                 }
             }
         }
 
-        private void RunChoicesOcr(Bitmap frame, DetectionSnapshot snap, bool forced, long nowMs)
+        private void RunChoicesOcr(Bitmap frame, DetectionSnapshot snap, GameProfile profile, bool forced, long nowMs)
         {
             ApplyLegacyBinarizeIfNeeded(frame, snap);
             _lastChoiceSig = snap.ChoicesSignature;
@@ -567,7 +567,7 @@ namespace GameTranslator
             }
 
             string key = NormalizeKey(string.Join("||", choices.ToArray()));
-            double simThresh = _profile.Cfg("choice_dedupe_sim", _profile.Cfg("text_dedupe_sim", 0.72));
+            double simThresh = profile.Cfg("choice_dedupe_sim", profile.Cfg("text_dedupe_sim", 0.72));
 
             // Fuzzy text deduplication against currently visible choices (guards against OCR jitter & subset flicker)
             if (!forced && (key == _lastEmittedChoiceKey
@@ -580,7 +580,7 @@ namespace GameTranslator
 
             // Recent-choice cooldown: if choices briefly dropped out (>choice_clear_frames) due to background/camera
             // flicker and immediately reappeared with the same/similar text, re-latch silently without spamming events.
-            int cooldownMs = Math.Max(0, (int)_profile.Cfg("choice_dedupe_cooldown_ms", 8000));
+            int cooldownMs = Math.Max(0, (int)profile.Cfg("choice_dedupe_cooldown_ms", 8000));
             if (!forced && cooldownMs > 0 && _recentEmittedChoices.Count > 0
                 && (nowMs - _recentEmittedChoiceMs) <= cooldownMs
                 && IsSimilarChoiceSet(_recentEmittedChoices, choices, simThresh))
@@ -730,20 +730,28 @@ namespace GameTranslator
                         g.DrawRectangle(pen, (int)(r.X * k), (int)(r.Y * k), (int)(r.Width * k), (int)(r.Height * k));
                 }
                 string path = System.IO.Path.Combine(dir, string.Format("choices_{0:yyyyMMdd_HHmmss_fff}_{1}.png", DateTime.Now, tag));
-                ThreadPool.QueueUserWorkItem(delegate
+                bool queued = false;
+                try
                 {
-                    try
+                    queued = ThreadPool.QueueUserWorkItem(delegate
                     {
-                        using (small) small.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-                        var files = System.IO.Directory.GetFiles(dir, "choices_*.png");
-                        if (files.Length > 30)
+                        try
                         {
-                            Array.Sort(files, StringComparer.Ordinal);
-                            for (int i = 0; i < files.Length - 30; i++) System.IO.File.Delete(files[i]);
+                            using (small) small.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                            var files = System.IO.Directory.GetFiles(dir, "choices_*.png");
+                            if (files.Length > 30)
+                            {
+                                Array.Sort(files, StringComparer.Ordinal);
+                                for (int i = 0; i < files.Length - 30; i++) System.IO.File.Delete(files[i]);
+                            }
                         }
-                    }
-                    catch { }
-                });
+                        catch { }
+                    });
+                }
+                finally
+                {
+                    if (!queued) small.Dispose();
+                }
             }
             catch { }
         }

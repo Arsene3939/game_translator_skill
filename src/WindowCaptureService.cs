@@ -116,6 +116,7 @@ namespace GameTranslator
         private Direct3D11CaptureFramePool _framePool;
         private GraphicsCaptureSession _session;
         private SizeInt32 _poolSize;
+        private readonly object _sync = new object();
         private volatile bool _itemClosed;
 
         private IntPtr _stagingTex = IntPtr.Zero;
@@ -127,7 +128,7 @@ namespace GameTranslator
         private int _cachedW;
         private int _cachedH;
 
-        public bool IsActive { get { return _session != null && !_itemClosed && _cachedBgra != null; } }
+        public bool IsActive { get { lock (_sync) { return _session != null && !_itemClosed && _cachedBgra != null; } } }
 
         public WindowCaptureService(Action<string> log = null)
         {
@@ -241,8 +242,14 @@ namespace GameTranslator
             }
         }
 
+        private void OnItemClosed(GraphicsCaptureItem sender, object args)
+        {
+            _itemClosed = true;
+        }
+
         private void CloseSession()
         {
+            try { if (_item != null) _item.Closed -= OnItemClosed; } catch { }
             try { if (_session != null) _session.Dispose(); } catch { }
             try { if (_framePool != null) _framePool.Dispose(); } catch { }
             _session = null;
@@ -288,6 +295,7 @@ namespace GameTranslator
                     return false;
                 }
                 _itemClosed = false;
+                try { _item.Closed += OnItemClosed; } catch { }
 
                 _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
                     _winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, sz);
@@ -318,6 +326,14 @@ namespace GameTranslator
         /// may safely modify it in-place). Returns null if WGC cannot capture this window.
         /// </summary>
         public Bitmap CaptureClient(IntPtr hwnd, Rectangle clientRect)
+        {
+            lock (_sync)
+            {
+                return CaptureClientLocked(hwnd, clientRect);
+            }
+        }
+
+        private Bitmap CaptureClientLocked(IntPtr hwnd, Rectangle clientRect)
         {
             if (hwnd == IntPtr.Zero || clientRect.Width < 16 || clientRect.Height < 16) return null;
             if (_d3dFailed) return null;
@@ -545,17 +561,23 @@ namespace GameTranslator
 
         public void Reset()
         {
-            CloseSession();
+            lock (_sync)
+            {
+                CloseSession();
+            }
         }
 
         public void Dispose()
         {
-            CloseSession();
-            ReleaseStaging();
-            _winrtDevice = null;
-            if (_d3dContext != IntPtr.Zero) { try { Marshal.Release(_d3dContext); } catch { } _d3dContext = IntPtr.Zero; }
-            if (_d3dDevice != IntPtr.Zero) { try { Marshal.Release(_d3dDevice); } catch { } _d3dDevice = IntPtr.Zero; }
-            _d3dReady = false;
+            lock (_sync)
+            {
+                CloseSession();
+                ReleaseStaging();
+                _winrtDevice = null;
+                if (_d3dContext != IntPtr.Zero) { try { Marshal.Release(_d3dContext); } catch { } _d3dContext = IntPtr.Zero; }
+                if (_d3dDevice != IntPtr.Zero) { try { Marshal.Release(_d3dDevice); } catch { } _d3dDevice = IntPtr.Zero; }
+                _d3dReady = false;
+            }
         }
     }
 }

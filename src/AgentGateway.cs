@@ -108,6 +108,9 @@ namespace GameTranslator
             try { if (_listener != null) _listener.Stop(); } catch { }
         }
 
+        private const int MaxConcurrentConnections = 32;
+        private int _activeConnections;
+
         private void AcceptLoop()
         {
             while (!_disposed)
@@ -115,8 +118,27 @@ namespace GameTranslator
                 TcpClient client;
                 try { client = _listener.AcceptTcpClient(); }
                 catch { if (_disposed) return; Thread.Sleep(50); continue; }
-                var t = new Thread(() => HandleClient(client)) { IsBackground = true };
-                t.Start();
+                if (Interlocked.Increment(ref _activeConnections) > MaxConcurrentConnections)
+                {
+                    Interlocked.Decrement(ref _activeConnections);
+                    try { client.Close(); } catch { }
+                    continue;
+                }
+                var c = client;
+                try
+                {
+                    var t = new Thread(delegate
+                    {
+                        try { HandleClient(c); }
+                        finally { Interlocked.Decrement(ref _activeConnections); }
+                    }) { IsBackground = true };
+                    t.Start();
+                }
+                catch
+                {
+                    Interlocked.Decrement(ref _activeConnections);
+                    try { c.Close(); } catch { }
+                }
             }
         }
 
@@ -135,6 +157,15 @@ namespace GameTranslator
                     string requestLine;
                     var headers = ReadHeaders(stream, out requestLine);
                     if (requestLine == null) return;
+
+                    // Reject cross-origin browser requests (local CLI/MCP clients do not send Origin)
+                    if (headers.ContainsKey("origin"))
+                    {
+                        byte[] deny = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        stream.Write(deny, 0, deny.Length);
+                        stream.Flush();
+                        return;
+                    }
                     int len = 0;
                     string cl;
                     if (headers.TryGetValue("content-length", out cl))
@@ -412,7 +443,7 @@ namespace GameTranslator
                                 try { raw = File.ReadAllText(picked, Encoding.UTF8); }
                                 catch { Thread.Sleep(20); }
                             }
-                            TryDelete(picked);
+                            if (raw != null) TryDelete(picked);
                         }
                     }
                 }
