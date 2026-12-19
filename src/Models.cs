@@ -266,6 +266,9 @@ namespace GameTranslator
         public string display_mode { get; set; } // "secondary", "bilingual", "cover"
         public string note_file_path { get; set; }
         public bool note_collapsed { get; set; }
+        public RoiRect doc_reader_rect { get; set; }
+        public RoiRect mail_reader_rect { get; set; }
+        public int long_text_scroll_threshold { get; set; }
 
         public UiPrefs()
         {
@@ -276,6 +279,7 @@ namespace GameTranslator
             display_mode = "bilingual";
             note_file_path = "";
             note_collapsed = false;
+            long_text_scroll_threshold = 60;
         }
     }
 

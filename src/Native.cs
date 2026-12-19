@@ -44,6 +44,8 @@ namespace GameTranslator
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
 
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_SHOWWINDOW = 0x0040;
@@ -116,8 +118,22 @@ namespace GameTranslator
         public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
         [DllImport("user32.dll")]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+        public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
+        public const int SM_SWAPBUTTON = 23;
+
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int nIndex);
+
+        public static bool IsPrimaryMouseButtonDown()
+        {
+            int vk = (GetSystemMetrics(SM_SWAPBUTTON) != 0) ? VK_RBUTTON : VK_LBUTTON;
+            return (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
 
         public static void MakeClickThroughNoActivate(IntPtr hwnd)
         {
@@ -125,13 +141,11 @@ namespace GameTranslator
             SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
         }
 
-        public static void SetClickThrough(IntPtr hwnd, bool clickThrough)
+        public static void MakeNoActivateToolWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return;
             int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
-            int desired = clickThrough
-                ? (ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
-                : ((ex & ~WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+            int desired = (ex & ~WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             if (desired != ex)
                 SetWindowLong(hwnd, GWL_EXSTYLE, desired);
         }
