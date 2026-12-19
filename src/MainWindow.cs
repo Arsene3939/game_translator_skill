@@ -59,6 +59,7 @@ namespace GameTranslator
         private TextBlock _speakerText;
         private TextBlock _eventIdText;
         private TextBlock _zhText;
+        private ScrollViewer _dlgScroll;
         private TextBox _jpText;
 
         // Choices Card
@@ -173,6 +174,7 @@ namespace GameTranslator
             SourceInitialized += OnSourceInitialized;
             Closing += OnClosing;
             PreviewKeyDown += OnMainWindowPreviewKeyDown;
+            SizeChanged += delegate { UpdateDialogueCardMaxHeight(); };
 
             _watcher.StatusChanged += delegate(string s) { Dispatcher.BeginInvoke(new Action(delegate { UpdateStatusUi(s); })); };
             _watcher.EventEmitted += delegate(OcrEvent ev, bool skipTrans) { Dispatcher.BeginInvoke(new Action(delegate { OnEventEmitted(ev, skipTrans); })); };
@@ -506,10 +508,32 @@ namespace GameTranslator
             };
             AttachSafeCopyHandler(_jpText);
 
+            var dlgBodyStack = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
+            dlgBodyStack.Children.Add(_zhText);
+            dlgBodyStack.Children.Add(_jpText);
+            _dlgScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                CanContentScroll = false,
+                Focusable = false,
+                MaxHeight = 260,
+                Content = dlgBodyStack
+            };
+            _dlgScroll.PreviewMouseWheel += delegate(object sw, MouseWheelEventArgs we)
+            {
+                if (_dlgScroll.ScrollableHeight <= 0) return;
+                double nextOffset = _dlgScroll.VerticalOffset - we.Delta * 0.45;
+                if (nextOffset < 0) nextOffset = 0;
+                if (nextOffset > _dlgScroll.ScrollableHeight) nextOffset = _dlgScroll.ScrollableHeight;
+                _dlgScroll.ScrollToVerticalOffset(nextOffset);
+                we.Handled = true;
+            };
+
             dlgStack.Children.Add(dlgHeader);
-            dlgStack.Children.Add(_zhText);
-            dlgStack.Children.Add(_jpText);
+            dlgStack.Children.Add(_dlgScroll);
             dlgCard.Child = dlgStack;
+            UpdateDialogueCardMaxHeight();
             Grid.SetRow(dlgCard, 2);
             root.Children.Add(dlgCard);
 
@@ -1407,6 +1431,13 @@ namespace GameTranslator
             };
         }
 
+        private void UpdateDialogueCardMaxHeight()
+        {
+            if (_dlgScroll == null) return;
+            double winH = ActualHeight > 100 ? ActualHeight : (_prefs.height > 100 ? _prefs.height : 760);
+            _dlgScroll.MaxHeight = Math.Max(110, Math.Min(380, winH * 0.34));
+        }
+
         private void OnSourceInitialized(object sender, EventArgs e)
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -1436,6 +1467,15 @@ namespace GameTranslator
 
             // Initialize click-through overlay window (always starts in "bilingual" mode)
             _overlay = new SubtitleOverlayWindow(_watcher.Profile, hwnd);
+            _overlay.SetDocumentRects(_prefs.doc_reader_rect, _prefs.mail_reader_rect, delegate(bool isMail, RoiRect rect)
+            {
+                if (isMail) _prefs.mail_reader_rect = rect;
+                else _prefs.doc_reader_rect = rect;
+                _store.SavePrefs(_prefs);
+            });
+            if (_prefs.long_text_scroll_threshold <= 0)
+                _prefs.long_text_scroll_threshold = SubtitleOverlayWindow.DefaultLongTextScrollThreshold;
+            _overlay.SetLongTextScrollThreshold(_prefs.long_text_scroll_threshold);
             _overlay.SetMode("bilingual");
             if (_currentDialogueEventId > 0)
             {
@@ -1596,6 +1636,7 @@ namespace GameTranslator
                     _speakerText.Text = FormatSpeaker(entry.speaker, entry.speaker_zh);
                     _eventIdText.Text = string.Format("#{0} · 快取", entry.id);
                     _zhText.Text = entry.zh;
+                    if (_dlgScroll != null) _dlgScroll.ScrollToTop();
                     _zhText.Opacity = 1.0;
                     _jpText.Text = !string.IsNullOrWhiteSpace(entry.jp_fixed) ? entry.jp_fixed : entry.jp;
                     _jpText.Visibility = Visibility.Visible;
@@ -1654,6 +1695,7 @@ namespace GameTranslator
                     _speakerText.Text = FormatSpeaker(entry.speaker, entry.speaker_zh);
                     _eventIdText.Text = string.Format("#{0}", entry.id);
                     _zhText.Text = string.IsNullOrEmpty(entry.zh) ? "(無譯文)" : entry.zh;
+                    if (_dlgScroll != null) _dlgScroll.ScrollToTop();
                     _zhText.Opacity = 1.0;
                     _jpText.Text = !string.IsNullOrWhiteSpace(entry.jp_fixed) ? entry.jp_fixed : entry.jp;
                     _jpText.Visibility = Visibility.Visible;
@@ -1745,6 +1787,7 @@ namespace GameTranslator
                         _speakerText.Text = FormatSpeaker(d.speaker, d.speaker_zh);
                         _eventIdText.Text = string.Format("#{0}", d.id);
                         _zhText.Text = string.IsNullOrEmpty(d.zh) ? "(等待翻譯)" : d.zh;
+                        if (_dlgScroll != null) _dlgScroll.ScrollToTop();
                         _jpText.Text = !string.IsNullOrWhiteSpace(d.jp_fixed) ? d.jp_fixed : d.jp;
                         _jpText.Visibility = Visibility.Visible;
                         break;
@@ -1939,6 +1982,7 @@ namespace GameTranslator
                     _speakerText.Text = FormatSpeaker(latest.speaker, latest.speaker_zh);
                     _eventIdText.Text = string.Format("#{0}", latest.id);
                     _zhText.Text = string.IsNullOrEmpty(latest.zh) ? "(等待翻譯)" : latest.zh;
+                    if (_dlgScroll != null) _dlgScroll.ScrollToTop();
                     _zhText.Opacity = 1.0;
                     _jpText.Text = !string.IsNullOrWhiteSpace(latest.jp_fixed) ? latest.jp_fixed : latest.jp;
                     _jpText.Visibility = Visibility.Visible;

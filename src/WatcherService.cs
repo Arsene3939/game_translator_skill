@@ -410,6 +410,7 @@ namespace GameTranslator
             // Detectors may override the ROIs per frame (games with several dialogue layouts)
             Rectangle spkRect = !snap.SpeakerRoi.IsEmpty ? Rectangle.Intersect(snap.SpeakerRoi, client) : _profile.rois.speaker.ToPixels(client);
             Rectangle dlgRect = !snap.DialogueRoi.IsEmpty ? Rectangle.Intersect(snap.DialogueRoi, client) : _profile.rois.dialogue.ToPixels(client);
+            if (dlgRect.Width <= 0 || dlgRect.Height <= 0) return;
 
             string speaker = "";
             string body = "";
