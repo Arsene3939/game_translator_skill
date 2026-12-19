@@ -2,22 +2,22 @@
   "default_backend": "subagent_lite",
   "backends": [
     {
+      "id": "subagent_pro",
+      "label": "Agent · 高階 (Neon / opus)",
+      "mode": "subagent",
+      "tier": "neon"
+    },
+    {
+      "id": "subagent_std",
+      "label": "Agent · 標準 (Helium / sonnet)",
+      "mode": "subagent",
+      "tier": "helium"
+    },
+    {
       "id": "subagent_lite",
       "label": "Agent · 輕量 (flash_lite / haiku)",
       "mode": "subagent",
       "tier": "flash_lite"
-    },
-    {
-      "id": "subagent_std",
-      "label": "Agent · 標準 (flash / sonnet)",
-      "mode": "subagent",
-      "tier": "flash"
-    },
-    {
-      "id": "subagent_pro",
-      "label": "Agent · 高階 (pro / opus)",
-      "mode": "subagent",
-      "tier": "pro"
     },
     {
       "id": "local_strata",

@@ -11,7 +11,7 @@ namespace GameTranslator
         public string id { get; set; }
         public string label { get; set; }
         public string mode { get; set; } // "subagent" or "openai_http"
-        public string tier { get; set; } // "flash_lite", "flash", "pro"
+        public string tier { get; set; } // "neon", "helium", "flash_lite" (legacy: "pro", "flash")
         public string base_url { get; set; }
         public string model { get; set; }
         public string api_key_env { get; set; }

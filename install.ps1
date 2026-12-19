@@ -144,7 +144,6 @@ name: gt-translator
 description: Live game-story translator loop for the game-translator skill ($root). Uses the game-translator MCP tool (gt_next) in a loop, translating Japanese dialogue/choices into Traditional Chinese (Taiwan) with zero shell/PowerShell overhead. Only spawn when the main agent starts live translation.
 subagent: true
 mainAgent: false
-model: flash_lite
 tools:
   - read_file
 ---

@@ -162,7 +162,7 @@ function Select-ActiveGroup($parsedGroups, [string]$groupFilter, [string]$modelN
             foreach ($g in $parsedGroups) {
                 if ($g.name -match 'Claude|GPT|3p') { return $g }
             }
-        } elseif ($modelName -match 'gemini|neon|carbon|hydrogen|argon|orchestrator|flash|pro') {
+        } elseif ($modelName -match 'gemini|neon|carbon|helium|hydrogen|argon|orchestrator|flash|pro') {
             foreach ($g in $parsedGroups) {
                 if ($g.name -match 'Gemini') { return $g }
             }
