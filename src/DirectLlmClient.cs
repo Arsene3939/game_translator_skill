@@ -40,7 +40,7 @@ namespace GameTranslator
 
         static DirectLlmClient()
         {
-            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072; } catch { }
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
         }
 
         public TranslationReply Translate(BackendOption backend, OcrEvent ev, string glossaryNotes)
@@ -202,6 +202,7 @@ namespace GameTranslator
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
             if (!string.IsNullOrEmpty(apiKey))
                 req.Headers["Authorization"] = "Bearer " + apiKey;
             using (var resp = (HttpWebResponse)req.GetResponse())
@@ -215,6 +216,7 @@ namespace GameTranslator
             req.Method = "POST";
             req.ContentType = "application/json; charset=utf-8";
             req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
             if (!string.IsNullOrEmpty(apiKey))
                 req.Headers["Authorization"] = "Bearer " + apiKey;
             byte[] data = Encoding.UTF8.GetBytes(body);

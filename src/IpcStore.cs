@@ -17,7 +17,7 @@ namespace GameTranslator
         public string LastLine;
     }
 
-    public class IpcStore
+    public class IpcStore : IDisposable
     {
         public string RootDir { get; private set; }
         public string StateDir { get; private set; }
@@ -1388,6 +1388,7 @@ namespace GameTranslator
 
         public void WritePinned(string kind, int eventId, string speaker, string ocrText, string zh, string question, string answer, string imagePath, int[] rect, bool consumed = false)
         {
+            int pinId;
             lock (_lock)
             {
                 var pin = new PinnedItem
@@ -1408,10 +1409,11 @@ namespace GameTranslator
                     current_dialogue = _currentDialogue,
                     recent_history = BuildRecentContextLocked(8)
                 };
+                pinId = pin.pin_id;
                 _currentPinned = pin;
                 JsonUtil.WriteAtomic(PinnedPath, JsonUtil.Serialize(pin));
             }
-            Log(string.Format("Pinned [{0}] id={1} q='{2}' text='{3}'", kind, _nextPinId - 1, Truncate(question, 30), Truncate(ocrText, 40)));
+            Log(string.Format("Pinned [{0}] id={1} q='{2}' text='{3}'", kind, pinId, Truncate(question, 30), Truncate(ocrText, 40)));
         }
 
         public void ClearPinned()
@@ -1580,7 +1582,12 @@ namespace GameTranslator
             }
 
             string fileName = Path.GetFileName(path);
-            try { File.Delete(path); } catch { }
+            try
+            {
+                File.Delete(path);
+                lock (_processedOutbox) { _processedOutbox.Remove(path); }
+            }
+            catch { }
 
             try
             {

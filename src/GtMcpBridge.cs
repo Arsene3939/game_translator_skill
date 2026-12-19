@@ -295,10 +295,14 @@ namespace GameTranslatorMcp
                 client.NoDelay = true;
                 var cSw = Stopwatch.StartNew();
                 var ar = client.BeginConnect("127.0.0.1", port, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(500, false))
+                using (var wh = ar.AsyncWaitHandle)
                 {
-                    reason = "connect_timeout_500ms port=" + port;
-                    return null;
+                    if (!wh.WaitOne(500, false))
+                    {
+                        try { client.Close(); } catch { }
+                        reason = "connect_timeout_500ms port=" + port;
+                        return null;
+                    }
                 }
                 client.EndConnect(ar);
                 connectMs = (int)cSw.ElapsedMilliseconds;
@@ -390,30 +394,35 @@ namespace GameTranslatorMcp
             if (c != null) { try { c.Close(); } catch { } }
         }
 
+        private static readonly object PathLogLock = new object();
+
         private static void AppendPathLog(string mode, string reply, int waitSec, string pathTag, int connectMs, int gwMs, int totalMs, string reason)
         {
             try
             {
-                string ipcDir = Path.Combine(_rootDir, "state", "ipc");
-                Directory.CreateDirectory(ipcDir);
-                string logFile = Path.Combine(ipcDir, "gt_path.log");
-                string cleanReason = (reason ?? "").Replace("\r", " ").Replace("\n", " ");
-                string entry = string.Format("{0} pid={1} mode={2} reply={3} wait={4} path={5} ps_ms=0 connect_ms={6} gw_ms={7} total_ms={8} reason={9}",
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
-                    Process.GetCurrentProcess().Id,
-                    mode,
-                    string.IsNullOrEmpty(reply) ? 0 : 1,
-                    waitSec,
-                    pathTag,
-                    connectMs,
-                    gwMs,
-                    totalMs,
-                    cleanReason);
-                var lines = new List<string>();
-                if (File.Exists(logFile)) lines.AddRange(File.ReadAllLines(logFile, Utf8NoBom));
-                lines.Add(entry);
-                if (lines.Count > 200) lines.RemoveRange(0, lines.Count - 200);
-                File.WriteAllLines(logFile, lines.ToArray(), Utf8NoBom);
+                lock (PathLogLock)
+                {
+                    string ipcDir = Path.Combine(_rootDir, "state", "ipc");
+                    Directory.CreateDirectory(ipcDir);
+                    string logFile = Path.Combine(ipcDir, "gt_path.log");
+                    string cleanReason = (reason ?? "").Replace("\r", " ").Replace("\n", " ");
+                    string entry = string.Format("{0} pid={1} mode={2} reply={3} wait={4} path={5} ps_ms=0 connect_ms={6} gw_ms={7} total_ms={8} reason={9}",
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+                        Process.GetCurrentProcess().Id,
+                        mode,
+                        string.IsNullOrEmpty(reply) ? 0 : 1,
+                        waitSec,
+                        pathTag,
+                        connectMs,
+                        gwMs,
+                        totalMs,
+                        cleanReason);
+                    var lines = new List<string>();
+                    if (File.Exists(logFile)) lines.AddRange(File.ReadAllLines(logFile, Utf8NoBom));
+                    lines.Add(entry);
+                    if (lines.Count > 200) lines.RemoveRange(0, lines.Count - 200);
+                    File.WriteAllLines(logFile, lines.ToArray(), Utf8NoBom);
+                }
             }
             catch { }
         }
