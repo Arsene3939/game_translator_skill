@@ -27,7 +27,6 @@ namespace GameTranslator
     public class SnipOverlayWindow : Window
     {
         private readonly System.Drawing.Rectangle _displayBounds;
-        private readonly Bitmap _frozenScreen;
         private readonly Canvas _canvas;
         private readonly System.Windows.Shapes.Rectangle _dimTop;
         private readonly System.Windows.Shapes.Rectangle _dimBottom;
@@ -46,7 +45,6 @@ namespace GameTranslator
         public SnipOverlayWindow(DisplayInfo display, Bitmap frozenScreen)
         {
             _displayBounds = display.Bounds;
-            _frozenScreen = frozenScreen;
 
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;

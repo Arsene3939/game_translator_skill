@@ -140,14 +140,35 @@ namespace GameTranslator
             _winEngine = eng;
         }
 
-        private static T AwaitOp<T>(IAsyncOperation<T> op)
+        private static T AwaitOp<T>(IAsyncOperation<T> op, int timeoutMs = 15000)
         {
             if (op.Status == AsyncStatus.Completed) return op.GetResults();
-            using (var ev = new ManualResetEventSlim(false))
+            var gate = new object();
+            var ev = new ManualResetEventSlim(false);
+            bool disposed = false;
+            try
             {
-                op.Completed = delegate(IAsyncOperation<T> info, AsyncStatus status) { ev.Set(); };
-                ev.Wait();
+                op.Completed = delegate(IAsyncOperation<T> info, AsyncStatus status)
+                {
+                    lock (gate)
+                    {
+                        if (!disposed) ev.Set();
+                    }
+                };
+                if (!ev.Wait(timeoutMs))
+                {
+                    try { op.Cancel(); } catch { }
+                    throw new TimeoutException(string.Format("WinRT async operation timed out after {0}ms", timeoutMs));
+                }
                 return op.GetResults();
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    disposed = true;
+                    ev.Dispose();
+                }
             }
         }
 

@@ -86,9 +86,15 @@ if (Test-Path $mcpSrc) {
       '/r:System.Web.Extensions.dll',
       $mcpSrc
     )
-    & $csc @mcpArgs
+    $mcpOut = & $csc @mcpArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
-      Write-Warning "GtMcpBridge.exe rebuild skipped (likely held open by running agy MCP host); close agy and re-run build.ps1 if GtMcpBridge.cs changed."
+      $mcpText = ($mcpOut | Out-String)
+      if ((Test-Path $mcpExe) -and ($mcpText -match 'CS0016|CS2012|being used by another process|access is denied')) {
+        Write-Warning "GtMcpBridge.exe rebuild skipped (held open by running agy MCP host); close agy and re-run build.ps1 if GtMcpBridge.cs changed."
+      } else {
+        Write-Output $mcpOut
+        throw "GtMcpBridge.exe compilation failed with exit code $LASTEXITCODE"
+      }
     } else {
       Write-Output "Built: $mcpExe"
     }
