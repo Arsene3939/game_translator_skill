@@ -33,7 +33,14 @@ namespace GameTranslator
             byte[] buf = FastBitmapUtil.ExtractBgraBytes(frame, out stride);
             var edits = new List<KeyValuePair<Rectangle, bool[]>>();
 
-            // 1) Center black-screen / chapter narration (also rejects full-screen dark reading/letter modals early)
+            // 1) Full-screen dimmed document / letter / diary / archive reading modal -> draggable ScrollReaderWindow ("doc:")
+            if (p.Cfg("doc_enabled", 1) >= 0.5 && DetectDocumentModal(buf, stride, W, H, p, snap, edits))
+            {
+                snap.BinarizeMasks = edits;
+                return snap;
+            }
+
+            // 2) Center black-screen / chapter narration
             if (p.Cfg("center_enabled", 1) >= 0.5)
             {
                 bool isReadingModal;
@@ -92,6 +99,143 @@ namespace GameTranslator
             if (FastBitmapUtil.Luma(buf, stride, xLt, y) <= darkMax) return true;
             if (FastBitmapUtil.Luma(buf, stride, xRt, y) <= darkMax) return true;
             return false;
+        }
+
+        private static bool IsPaleGoldSpeakerPx(byte[] buf, int stride, int x, int y)
+        {
+            int i = y * stride + x * 4;
+            int b = buf[i], g = buf[i + 1], r = buf[i + 2];
+            // Crisp WuWa speaker font is pale lemon-gold (R~247, G~235, B~166 -> r-g <= 28),
+            // cleanly separating speaker glyphs from warm orange/wooden backgrounds (r-g >= 32).
+            return r >= 205 && g >= 190 && (r - g) <= 28 && (g - r) <= 12 && (r - b) >= 52 && (g - b) >= 38;
+        }
+
+        private static bool FindHorizontalDivider(byte[] buf, int stride, int W, int H,
+            double y0Frac, double y1Frac, double minScore, out int bestY)
+        {
+            bestY = -1;
+            int x0 = (int)(W * 0.25), x1 = (int)(W * 0.75);
+            int y0 = Math.Max(4, (int)(H * y0Frac));
+            int y1 = Math.Min(H - 5, (int)(H * y1Frac));
+            int stepX = Math.Max(2, (x1 - x0) / 160);
+            int nbOff = Math.Max(3, H / 360);
+            double bestScore = -1e9;
+            for (int y = y0; y < y1; y++)
+            {
+                double rowSum = 0.0, nbSum = 0.0;
+                int tot = 0, contHit = 0;
+                for (int x = x0; x < x1; x += stepX)
+                {
+                    int l = FastBitmapUtil.Luma(buf, stride, x, y);
+                    double nb = 0.5 * (FastBitmapUtil.Luma(buf, stride, x, y - nbOff) + FastBitmapUtil.Luma(buf, stride, x, y + nbOff));
+                    rowSum += l;
+                    nbSum += nb;
+                    if (l - nb >= 8.0) contHit++;
+                    tot++;
+                }
+                if (tot == 0) continue;
+                double diff = (rowSum - nbSum) / tot;
+                double cont = (double)contHit / tot;
+                double score = diff * cont;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestY = y;
+                }
+            }
+            return bestScore >= minScore;
+        }
+
+        private static bool DetectDocumentModal(byte[] buf, int stride, int W, int H, GameProfile p,
+            DetectionSnapshot snap, List<KeyValuePair<Rectangle, bool[]>> edits)
+        {
+            // Full-screen dimmed document / letter / diary / archive reader:
+            //   - Dimmed 3D backdrop across all 4 outer margins
+            //   - Top-right 4-pointed star close icon (x=0.92..0.97, y=0.025..0.115)
+            //   - Continuous thin horizontal top divider (y=0.140..0.210) & bottom divider (y=0.800..0.870)
+            //   - Centered gold title above the top divider + crisp white/gold body text between dividers
+            int bgMaxL = (int)p.Cfg("doc_bg_max_luma", 85);
+            double dTop = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.05), (int)(H * 0.02), (int)(W * 0.88), (int)(H * 0.09), bgMaxL);
+            double dBot = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.05), (int)(H * 0.86), (int)(W * 0.85), (int)(H * 0.97), bgMaxL);
+            double dLft = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.02), (int)(H * 0.18), (int)(W * 0.17), (int)(H * 0.82), bgMaxL);
+            double dRgt = FastBitmapUtil.SampleDarkFrac(buf, stride, W, H, (int)(W * 0.83), (int)(H * 0.18), (int)(W * 0.98), (int)(H * 0.82), bgMaxL);
+            double outerDark = (dTop + dBot + dLft + dRgt) * 0.25;
+            if (outerDark < p.Cfg("doc_outer_dark_min", 0.85)) return false;
+
+            int topDivY, botDivY;
+            double minDivScore = p.Cfg("doc_div_min_score", 8.0);
+            if (!FindHorizontalDivider(buf, stride, W, H, 0.140, 0.210, minDivScore, out topDivY)) return false;
+            if (!FindHorizontalDivider(buf, stride, W, H, 0.800, 0.870, minDivScore, out botDivY)) return false;
+            if (botDivY - topDivY < (int)(H * 0.55)) return false;
+
+            // Top-right 4-pointed star close button
+            int cx0 = (int)(W * 0.92), cx1 = (int)(W * 0.97);
+            int cy0 = (int)(H * 0.025), cy1 = (int)(H * 0.115);
+            int cHit = 0, cTot = 0;
+            int cStep = Math.Max(1, (cx1 - cx0) / 48);
+            for (int y = cy0; y < cy1; y += cStep)
+            {
+                for (int x = cx0; x < cx1; x += cStep)
+                {
+                    cTot++;
+                    if (FastBitmapUtil.Luma(buf, stride, x, y) >= 170 && FastBitmapUtil.Sat(buf, stride, x, y) <= 55)
+                        cHit++;
+                }
+            }
+            double trW = cTot > 0 ? (double)cHit / cTot : 0.0;
+            if (trW < 0.010 || trW > 0.16) return false;
+
+            // Centered gold title above topDivY
+            int gx0 = (int)(W * 0.22), gx1 = (int)(W * 0.78);
+            int gy0 = Math.Max(0, topDivY - (int)(H * 0.095));
+            int gy1 = Math.Max(gy0 + 4, topDivY - Math.Max(3, H / 270));
+            int gHit = 0, gTot = 0;
+            int gStepX = Math.Max(1, (gx1 - gx0) / 220);
+            int gStepY = Math.Max(1, (gy1 - gy0) / 40);
+            for (int y = gy0; y < gy1; y += gStepY)
+            {
+                for (int x = gx0; x < gx1; x += gStepX)
+                {
+                    gTot++;
+                    int idx = y * stride + x * 4;
+                    int b = buf[idx], g = buf[idx + 1], r = buf[idx + 2];
+                    int l = (r * 77 + g * 150 + b * 29) >> 8;
+                    if (r >= 165 && g >= 130 && (r - b) >= 45 && (g - b) >= 25 && l >= 130)
+                        gHit++;
+                }
+            }
+            double goldFrac = gTot > 0 ? (double)gHit / gTot : 0.0;
+            if (goldFrac < p.Cfg("doc_gold_title_min", 0.004)) return false;
+
+            // Unified title + body ROI (excludes top-right close button, bottom divider, and bottom-right UID)
+            int roiY0 = FastBitmapUtil.Clamp(gy0 - Math.Max(4, H / 180), 0, H - 20);
+            int roiY1 = FastBitmapUtil.Clamp(botDivY - Math.Max(5, H / 150), roiY0 + 20, H);
+            var roi = Rectangle.FromLTRB((int)(W * 0.20), roiY0, (int)(W * 0.80), roiY1);
+            int divSkipHalf = Math.Max(2, H / 270);
+            int cnt;
+            bool[] mask = FastBitmapUtil.BuildMask(roi, (x, y) =>
+            {
+                if (Math.Abs(y - topDivY) <= divSkipHalf) return false;
+                int idx = y * stride + x * 4;
+                int b = buf[idx], g = buf[idx + 1], r = buf[idx + 2];
+                int l = (r * 77 + g * 150 + b * 29) >> 8;
+                int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                bool isWhite = l >= 165 && (mx - mn) <= 55;
+                bool isGold = r >= 165 && g >= 130 && (r - b) >= 45 && (g - b) >= 25 && l >= 130;
+                return isWhite || isGold;
+            }, out cnt);
+
+            double cov = cnt / Math.Max(1.0, (roi.Width * roi.Height) / 4.0);
+            if (cov < 0.001 || cov > 0.42) return false;
+
+            snap.HasDialogue = true;
+            snap.DialogueRoi = roi;
+            snap.SpeakerText = "";
+            snap.DialogueWhiteCount = cnt;
+            snap.DialogueSignature = "doc:N|" + FastBitmapUtil.GridSig(mask, roi.Width, roi.Height, 48, 12);
+            edits.Add(new KeyValuePair<Rectangle, bool[]>(roi, mask));
+            return true;
         }
 
         private static bool DetectCenterNarration(byte[] buf, int stride, int W, int H, GameProfile p,
@@ -187,7 +331,7 @@ namespace GameTranslator
         }
 
         private static List<GoldBand> ScanGoldBands(byte[] buf, int stride, int W, int H,
-            int sy0, int sy1, int sx0, int sx1, bool edgedOnly, int darkMax, int rad)
+            int sy0, int sy1, int sx0, int sx1, bool edgedOnly, int darkMax, int rad, bool paleOnly = false)
         {
             var result = new List<GoldBand>();
             int nRows = sy1 - sy0;
@@ -203,7 +347,7 @@ namespace GameTranslator
                 bool prev = false;
                 for (int x = sx0; x < sx1; x += stepX)
                 {
-                    bool g = edgedOnly ? IsEdgedGoldPx(buf, stride, W, H, x, y, darkMax, rad) : IsGoldSpeakerPx(buf, stride, x, y);
+                    bool g = paleOnly ? IsPaleGoldSpeakerPx(buf, stride, x, y) : (edgedOnly ? IsEdgedGoldPx(buf, stride, W, H, x, y, darkMax, rad) : IsGoldSpeakerPx(buf, stride, x, y));
                     if (g) gCnt++;
                     if (g != prev) { trans++; prev = g; }
                 }
@@ -246,7 +390,7 @@ namespace GameTranslator
                     {
                         int x = sx0 + c * stepX;
                         if (x >= sx1) break;
-                        bool g = edgedOnly ? IsEdgedGoldPx(buf, stride, W, H, x, y, darkMax, rad) : IsGoldSpeakerPx(buf, stride, x, y);
+                        bool g = paleOnly ? IsPaleGoldSpeakerPx(buf, stride, x, y) : (edgedOnly ? IsEdgedGoldPx(buf, stride, W, H, x, y, darkMax, rad) : IsGoldSpeakerPx(buf, stride, x, y));
                         if (g) colCnt[c]++;
                     }
                 }
@@ -330,8 +474,25 @@ namespace GameTranslator
                 int bh = rb.Y1 - rb.Y0;
                 if (bh > maxSpkH)
                 {
-                    // Tall merged gold band (e.g. campfire glow or sunlit golden ground):
-                    // re-scan with edged-gold to isolate actual speaker strokes from smooth background glow.
+                    // Tall merged gold band (e.g. campfire glow, sunlit floor, or orange bar counter):
+                    // First try strict pale-gold speaker font (r-g <= 28) which cleanly separates real speaker
+                    // glyphs from orange/wooden scenery below or above the name.
+                    var paleBands = ScanGoldBands(buf, stride, W, H, rb.Y0, rb.Y1, sx0, sx1, false, 145, rad, true);
+                    bool foundPale = false;
+                    foreach (var pb in paleBands)
+                    {
+                        int pbh = pb.Y1 - pb.Y0;
+                        int pbw = pb.Rx - pb.Lx;
+                        int pcx = (pb.Lx + pb.Rx) / 2;
+                        if (pbh <= maxSpkH && pbw >= W * 0.015 && pbw <= W * 0.34 && Math.Abs(pcx - W / 2) <= W * 0.14)
+                        {
+                            candidates.Add(pb);
+                            foundPale = true;
+                        }
+                    }
+                    if (foundPale) continue;
+
+                    // Fallback: re-scan with edged-gold to isolate actual speaker strokes from smooth background glow.
                     var subBands = ScanGoldBands(buf, stride, W, H, rb.Y0, rb.Y1, sx0, sx1, true, 145, rad);
                     foreach (var sb in subBands)
                     {
@@ -768,9 +929,11 @@ namespace GameTranslator
             int y0 = (int)(H * p.Cfg("choice_y0", 0.42));
             int y1 = (int)(H * p.Cfg("choice_y1", 0.775));
             int iconX0 = (int)(W * p.Cfg("choice_icon_x0", 0.642));
-            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.715));
+            int iconX1 = (int)(W * p.Cfg("choice_icon_x1", 0.758));
             int bgX0 = (int)(W * p.Cfg("choice_bg_x0", 0.640));
             int bgX1 = (int)(W * p.Cfg("choice_bg_x1", 0.810));
+            int bg2X0 = (int)(W * 0.730);
+            int bg2X1 = (int)(W * 0.865);
             int cropX1 = (int)(W * p.Cfg("choice_crop_x1", 0.94));
             int darkMax = (int)p.Cfg("choice_dark_max", 148);
 
@@ -802,6 +965,22 @@ namespace GameTranslator
                 // Require non-white pixels to be at least 48% of the row (rejects bright white eyes/faces like 32)
                 if (sampled > 0 && tot >= sampled * 0.48 && tot >= 10 && (double)dark / tot >= 0.62)
                     isPillRow[r] = true;
+                else
+                {
+                    // WuWa 3.x right-shifted choice pills start around x=0.726, so check dark backing in [0.730..0.865]
+                    int d2 = 0, t2 = 0, s2 = 0;
+                    for (int x = bg2X0; x < bg2X1; x += bgStep)
+                    {
+                        int l = FastBitmapUtil.Luma(buf, stride, x, y);
+                        int st = FastBitmapUtil.Sat(buf, stride, x, y);
+                        s2++;
+                        if (l >= 195 && st <= 45) continue;
+                        t2++;
+                        if (l <= darkMax) d2++;
+                    }
+                    if (s2 > 0 && t2 >= s2 * 0.48 && t2 >= 10 && (double)d2 / t2 >= 0.65)
+                        isPillRow[r] = true;
+                }
                 if (sampled >= 12 && (double)brightNeutral / sampled >= 0.72 && rowMedL[r] >= 155)
                     isBrightPillRow[r] = true;
             }
@@ -837,7 +1016,14 @@ namespace GameTranslator
                     if (isW)
                     {
                         if (firstX < 0) firstX = x;
-                        if (x - firstX > maxIconW) { if (gapX >= 2 && wCnt >= minIconW) break; wCnt = 0; break; }
+                        if (x - firstX > maxIconW)
+                        {
+                            if (gapX >= 2 && wCnt >= minIconW) break;
+                            // Wide bright/cyan scenery blob (e.g. blue glass wall to the left of a 3.x pill):
+                            // skip past it and keep scanning rightward for the real compact pill icon.
+                            wCnt = 0; firstX = -1; lastX = iconX0; gapX = 0; seenDark = false;
+                            continue;
+                        }
                         wCnt++; lastX = x; gapX = 0;
                     }
                     else if (firstX >= 0)
@@ -932,9 +1118,12 @@ namespace GameTranslator
                 int dBg = 0, dTot = 0, dSampled = 0;
                 double sumL = 0, sumL2 = 0;
                 var satVals = new List<int>(160);
+                int coreTop = Math.Max(rect.Top + 2, y0 + s - 4);
+                int coreBot = Math.Min(rect.Bottom - 2, y0 + e + 4);
+                if (coreBot <= coreTop + 2) { coreTop = rect.Top + 2; coreBot = rect.Bottom - 2; }
                 int dStepX = Math.Max(2, (darkCheckX1 - textX0) / 40);
-                int dStepY = Math.Max(2, rect.Height / 10);
-                for (int yy = rect.Top + 2; yy < rect.Bottom - 2; yy += dStepY)
+                int dStepY = Math.Max(1, (coreBot - coreTop) / 8);
+                for (int yy = coreTop; yy < coreBot; yy += dStepY)
                 {
                     for (int xx = textX0; xx < darkCheckX1; xx += dStepX)
                     {
@@ -954,11 +1143,11 @@ namespace GameTranslator
                 int medS = satVals[satVals.Count / 2];
                 double meanL = sumL / dTot;
                 double stdL = Math.Sqrt(Math.Max(0.0, sumL2 / dTot - meanL * meanL));
-                if (medS > 56 || (medS > 38 && stdL > 22.0)) continue;
+                if (medS > 56 || (medS > 38 && stdL > 22.0) || (medS > 28 && stdL > 35.0)) continue;
                 if (!snap.HasDialogue && medS > 28) continue;
 
-                // Also verify full-width dark pill bar continuity across x=[0.65..0.90]
-                int barX0 = (int)(W * 0.65), barX1 = (int)(W * 0.90);
+                // Also verify full-width dark pill bar continuity across the pill width
+                int barX0 = textX0 >= (int)(W * 0.720) ? (int)(W * 0.725) : (int)(W * 0.65), barX1 = (int)(W * 0.90);
                 int barY0 = rect.Top + rect.Height / 4, barY1 = rect.Top + (rect.Height * 3) / 4;
                 int bDark = 0, bTot = 0;
                 int bStepX = Math.Max(2, (barX1 - barX0) / 48);
