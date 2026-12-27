@@ -127,7 +127,7 @@ namespace GameTranslator
                 var c = client;
                 try
                 {
-                    var t = new Thread(delegate
+                    var t = new Thread((ThreadStart)delegate
                     {
                         try { HandleClient(c); }
                         finally { Interlocked.Decrement(ref _activeConnections); }

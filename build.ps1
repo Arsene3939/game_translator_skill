@@ -43,6 +43,7 @@ $refs = @(
   'System.Runtime.dll',
   'System.Web.Extensions.dll',
   (Join-Path $fw 'System.Runtime.WindowsRuntime.dll'),
+  (Join-Path $fw 'System.Runtime.InteropServices.WindowsRuntime.dll'),
   (Join-Path $wpf 'PresentationCore.dll'),
   (Join-Path $wpf 'PresentationFramework.dll'),
   (Join-Path $wpf 'WindowsBase.dll'),
