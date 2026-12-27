@@ -243,10 +243,10 @@
   },
   {
     "file": "39_pc_neg_letter_modal_fp.jpg",
-    "scenario": "negative_modal",
-    "expect_dialogue": false,
+    "scenario": "document_modal",
+    "expect_dialogue": true,
     "expect_choices": 0,
-    "note": "PC 1080p: Full-screen reading letter modal (不盈の願い, must not trigger dlg/ch)"
+    "note": "PC 1080p: Full-screen reading letter modal (禾盈の願い) -> doc:N ScrollReaderWindow"
   },
   {
     "file": "40_pc_interact_menu_3_undercount.jpg",
@@ -254,5 +254,82 @@
     "expect_dialogue": false,
     "expect_choices": 3,
     "note": "PC 1080p: Nighttime 3-option [F] interact menu (吟霖… / 雑談 / 退出, previously undercounted ch=2)"
+  },
+  {
+    "file": "41_pc_doc_diary_torn.jpg",
+    "scenario": "document_modal",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "PC 1080p: Full-screen reading modal (破れた日記の一ページ, dimmed indoor scene) -> doc:N ScrollReaderWindow"
+  },
+  {
+    "file": "42_pc_doc_tanzaku_wish.jpg",
+    "scenario": "document_modal",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "PC 1080p: Full-screen reading modal (枝にある短冊, dimmed outdoor purple flowers) -> doc:N ScrollReaderWindow"
+  },
+  {
+    "file": "43_pc_doc_old_diary.jpg",
+    "scenario": "document_modal",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "PC 1080p: Full-screen reading modal (古い日記, dimmed waterfall/grass scene) -> doc:N ScrollReaderWindow"
+  },
+  {
+    "file": "44_pc_doc_archive_report.jpg",
+    "scenario": "document_modal",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "PC 1080p: Full-screen reading modal (『アーカイブ：今州初の共鳴者』, dimmed lab interior) -> doc:N ScrollReaderWindow"
+  },
+  {
+    "file": "45_live_doc_tear_memo.jpg",
+    "scenario": "document_modal",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Live 2561x1479 (UID-masked): Full-screen reading modal (涙の跡がにじんでいたメモ, dimmed desert graveyard) -> doc:N ScrollReaderWindow"
+  },
+  {
+    "file": "46_live_choices_2_right_shifted.jpg",
+    "scenario": "dialogue_choices_2",
+    "expect_dialogue": true,
+    "expect_choices": 2,
+    "note": "Live 2561x1479 (UID-masked): 3.x letterboxed dialogue + 2 right-shifted choices (icon at x~0.733..0.745)"
+  },
+  {
+    "file": "47_live_choices_3_blue_room.jpg",
+    "scenario": "dialogue_choices_3",
+    "expect_dialogue": true,
+    "expect_choices": 3,
+    "note": "Live 2561x1479 (UID-masked): 3.x letterboxed dialogue + 3 right-shifted choices over vivid blue glass background"
+  },
+  {
+    "file": "48_live_dlg_letterbox_chase.jpg",
+    "scenario": "dialogue_speaker",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Live 2561x1479 (UID-masked): 3.x letterboxed 2-line dialogue (チェイス) over bright hologram background"
+  },
+  {
+    "file": "49_live_dlg_bar_counter_waiter.jpg",
+    "scenario": "dialogue_speaker",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Live 2561x1479 (UID-masked): 2-line dialogue (微笑んでいる給仕) over warm orange wooden bar counter"
+  },
+  {
+    "file": "50_live_dlg_bar_counter_arsene.jpg",
+    "scenario": "dialogue_speaker",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Live 2561x1479 (UID-masked): 1-line dialogue (Arsene) over warm orange wooden bar counter & burger"
+  },
+  {
+    "file": "51_live_dlg_letterbox_elevator_abu.jpg",
+    "scenario": "dialogue_speaker",
+    "expect_dialogue": true,
+    "expect_choices": 0,
+    "note": "Live 2560x1478 (UID-masked): letterboxed 2D elevator CG with gold speaker アブ over sunlit wood; must hit DetectMainDialogue before DetectLetterboxSubtitle so top half of subtitle is not sliced at 0.83H"
   }
 ]
