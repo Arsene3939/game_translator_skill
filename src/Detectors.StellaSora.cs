@@ -262,6 +262,8 @@ namespace GameTranslator
         }
 
         // Faint full-width divider between the white name and the white line in the "cg" close-up layout.
+        // Requires a dark gradient backdrop (bg <= cg_divider_max_bg) and a single isolated horizontal line
+        // (rejects bright CGs and periodic CRT scanline filters that would otherwise hijack "cinema" subtitles).
         private static bool HasCgDivider(Img im, GameProfile p)
         {
             int W = im.W, H = im.H;
@@ -270,6 +272,9 @@ namespace GameTranslator
             int off = Math.Max(3, (int)Math.Round(H * 0.004));
             int x0 = (int)(W * 0.15), x1 = (int)(W * 0.85), sx = Math.Max(2, (x1 - x0) / 300);
             double jump = p.Cfg("cg_divider_min_jump", 10), cov = p.Cfg("cg_divider_min_coverage", 0.40);
+            double maxBg = p.Cfg("cg_divider_max_bg", 125);
+            int peaks = 0;
+            bool inPeak = false;
             for (int y = Math.Max(off, cy - half); y <= Math.Min(H - 1 - off, cy + half); y++)
             {
                 int hit = 0, tot = 0;
@@ -277,11 +282,19 @@ namespace GameTranslator
                 {
                     tot++;
                     double bg = (im.Luma(x, y - off) + im.Luma(x, y + off)) * 0.5;
-                    if (im.Luma(x, y) - bg >= jump) hit++;
+                    if (bg <= maxBg && im.Luma(x, y) - bg >= jump) hit++;
                 }
-                if (tot > 0 && (double)hit / tot >= cov) return true;
+                double frac = tot > 0 ? (double)hit / tot : 0.0;
+                if (frac >= cov)
+                {
+                    if (!inPeak) { peaks++; inPeak = true; }
+                }
+                else if (frac < cov * 0.35)
+                {
+                    inPeak = false;
+                }
             }
-            return false;
+            return peaks == 1;
         }
 
         // Plain-backdrop narration: some glyph pixels, and almost no strong edges away from the glyphs.
